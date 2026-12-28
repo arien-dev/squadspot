@@ -1,0 +1,74 @@
+# ---------------------------------------------------------------------------
+# Secrets & Firebase config
+# ---------------------------------------------------------------------------
+google-services.json
+GoogleService-Info.plist
+*.keystore
+*.jks
+keystore.properties
+signing.properties
+*.p12
+*.mobileprovision
+*.cer
+.env
+.env.*
+!.env.example
+
+# ---------------------------------------------------------------------------
+# Android / Gradle
+# ---------------------------------------------------------------------------
+.gradle/
+build/
+**/build/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+!apps/android/app/google-services.json.example
+
+# ---------------------------------------------------------------------------
+# iOS / Xcode
+# ---------------------------------------------------------------------------
+Pods/
+DerivedData/
+**/DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+.build/
+.swiftpm/
+*.ipa
+*.dSYM.zip
+*.dSYM
+apps/ios/SquadSpot.xcodeproj/
+
+# ---------------------------------------------------------------------------
+# Node / Firebase tooling
+# ---------------------------------------------------------------------------
+node_modules/
+**/node_modules/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+firebase-debug.*.log
+firestore-debug.*.log
+firestore_emulator/
+.firebase/
+**/.firebase/
+*.log
+
+# ---------------------------------------------------------------------------
+# IDE / OS
+# ---------------------------------------------------------------------------
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

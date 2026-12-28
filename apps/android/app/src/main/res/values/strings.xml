@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SquadSpot</string>
+    <string name="widget_label">SquadSpot Widget</string>
+    <string name="widget_description">Standorte deines Squads auf dem Home-Screen</string>
+    <string name="location_channel_name">Standort teilen</string>
+    <string name="location_channel_description">Dauerhafte, dezente Benachrichtigung für das Teilen deines Standorts.</string>
+    <string name="updates_channel_name">Squad-Updates</string>
+    <string name="updates_channel_description">Hinweise zu neuen Mitgliedern und Einladungen.</string>
+</resources>
