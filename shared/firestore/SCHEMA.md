@@ -87,21 +87,43 @@ gcloud firestore fields ttls update expiresAt \
 
 Die Rules erzwingen die Sichtbarkeitsgrenze unabhängig davon. Der TTL-Job löscht abgelaufene Dokumente innerhalb von etwa 24 Stunden nach Ablauf.
 
-## Push-Nachrichten (FCM-Datenvertrag)
+## Push-Nachrichten (FCM)
 
-Der Client registriert FCM-Tokens in `users/{uid}.fcmTokens`. Das Senden übernimmt ein vertrauenswürdiger Backend-Dienst mit Firebase-Admin-Rechten; im Repository ist bewusst kein Cloud-Function-Deployment enthalten. Vorgesehene Daten-Nachrichten:
+Die Clients registrieren FCM-Tokens in `users/{uid}.fcmTokens` (maximal 10) und entfernen ihren Token beim Abmelden. Der Sender liegt als Cloud Functions in `shared/firestore/functions` (TypeScript, Standardregion `europe-west1`) und nutzt das Admin SDK:
 
-| `data.type` | Bedeutung | Empfohlene Aktion im Client |
+| Funktion | Auslöser | Nachricht |
 |---|---|---|
-| `squad_member_joined` | Neues Mitglied in einem Squad. | Widget aktualisieren, optionale lokale Hinweis-Notification. |
-| `squad_location_stale` | Mitglied hat länger nicht aktualisiert. | Widget aktualisieren. |
-| `squad_invite` | Einladung mit `squadId` und `inviteCode`. | Lokale Hinweis-Notification; Deep Link `squadspot://squad/{squadId}`. |
+| `notifySquadMemberJoined` | Update auf `squads/{squadId}` mit neuen `memberUids` | `squad_member_joined` an die bisherigen Mitglieder (nicht an die neuen). Entfernte Mitglieder verlieren ihren `alertState`-Eintrag. |
+| `cleanupSquadAlertState` | Delete auf `squads/{squadId}` | Löscht alle `alertState`-Einträge des Squads. |
+| `notifyStaleLocations` | Zeitplan alle 15 Minuten (`Europe/Berlin`) | `squad_location_stale` an die übrigen Mitglieder, wenn ein aktiv teilendes Mitglied länger als 10 Minuten kein Standort-Update hat. Einmal pro Stale-Phase. |
+| `sendSquadInvite` | Callable Function (nur Squad-Mitglieder) | `squad_invite` an die Tokens des Kontos mit der übergebenen E-Mail-Adresse. Antwort ist immer `{ ok: true }`. |
 
-Die Notification-Payloads enthalten keine Standortkoordinaten. Standorte werden immer direkt aus Firestore gelesen, damit die Rules gelten.
+Jede Nachricht wird als **Notification + Data** gesendet (Titel/Text für die Systemanzeige, dazu String-Daten). `data.type` ist einer der drei Werte unten. Jede Data-Nutzlast enthält `type`, `squadId`, `title`, `body`; bei `squad_location_stale` zusätzlich `memberUid`, bei `squad_invite` zusätzlich `inviteCode`. Alle Data-Werte sind Strings.
+
+| `data.type` | Bedeutung | Aktion im Client |
+|---|---|---|
+| `squad_member_joined` | Neues Mitglied in einem Squad. | Widget aktualisieren, Hinweis-Notification (Android) bzw. Banner (iOS) anzeigen. |
+| `squad_location_stale` | Mitglied hat länger nicht aktualisiert. | Widget aktualisieren, Hinweis anzeigen. |
+| `squad_invite` | Einladung mit `squadId` und `inviteCode`. | Hinweis anzeigen; Deep Link `squadspot://squad/{squadId}`. |
+
+Die Payloads enthalten **keine Standortkoordinaten**. Standorte werden immer direkt aus Firestore gelesen, damit die Rules gelten. Der Sender entfernt Tokens, die FCM mit `messaging/registration-token-not-registered`, `messaging/invalid-registration-token` oder `messaging/invalid-argument` ablehnt, automatisch aus `users/{uid}.fcmTokens`.
+
+Android zeigt System-Benachrichtigungen im Kanal `squadspot_updates` mit dem Icon `ic_stat_location` an (Manifest-Metadaten und Kanalanlage beim App-Start). Ein Tipp öffnet `MainActivity` per URI `squadspot://squad/{squadId}`; bei System-Notifications liest die Activity zusätzlich die Extras `squadId`/`squad_id`.
+
+### `alertState/{squadId}_{memberUid}` (nur Server)
+
+| Feld | Typ | Bedeutung |
+|---|---|---|
+| `squadId` | String | Squad-ID. |
+| `memberUid` | String | Mitglied mit veraltetem Standort. |
+| `locationUpdatedAt` | Number | `updatedAt` des Standorts in Millisekunden; verhindert doppelte Hinweise pro Stale-Phase. |
+| `notifiedAt` | Timestamp | Serverzeit des letzten Hinweises. |
+
+Die Collection ist durch die Catch-all-Regel vollständig für Clients gesperrt; nur das Admin SDK der Cloud Functions liest und schreibt sie. Wird der Standort wieder frisch, pausiert oder löscht das Mitglied, entfernt die Funktion den Eintrag. Verlässt ein Mitglied den Squad, löscht `notifySquadMemberJoined` den Eintrag; wird der Squad gelöscht, übernimmt `cleanupSquadAlertState`.
 
 ## Grenzen und Betriebshinweise
 
-- **Invite-Code-Entropie:** 36^6 ≈ 2,18 Mrd. Kombinationen. Firestore bietet keine eingebaute Ratenbegrenzung für `get`-Aufrufe. Für höhere Sicherheit vor Produktionsstart App Check aktivieren oder einen Callable-Function-Join ergänzen.
+- **Invite-Code-Entropie:** 36^6 ≈ 2,18 Mrd. Kombinationen. Firestore bietet keine eingebaute Ratenbegrenzung für `get`-Aufrufe. Für höhere Sicherheit vor Produktionsstart App Check aktivieren. Der Callable-Endpunkt `sendSquadInvite` existiert für Einladungen per E-Mail; der Beitritt läuft weiterhin direkt über Invite-Code und Rules.
 - **Squad-ID gleich Code:** Wer die Squad-ID bereits kennt, kennt den Code. Das ist beabsichtigt, weil beide dasselbe Geheimnis sind. Squad-IDs dürfen nicht in Logs oder Analytics erscheinen.
 - **Schreiblast:** Jedes Standort-Update schreibt ein Dokument. Firestore begrenzt Schreibvorgänge pro Dokument auf etwa eine pro Sekunde; das bewegte Intervall von 10–15 Sekunden liegt deutlich darunter.
 - **Indexe:** Es werden keine zusammengesetzten Indexe benötigt, weil alle Zugriffe Dokument-IDs verwenden.

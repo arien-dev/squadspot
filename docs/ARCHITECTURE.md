@@ -1,6 +1,6 @@
 # SquadSpot — Architektur
 
-SquadSpot ist ein Monorepo mit zwei nativen Clients und einem gemeinsamen Backend-Vertrag. Es gibt keinen eigenen Anwendungsserver: Firestore ist die einzige Datenquelle, Firebase Auth die einzige Identität, FCM der Transportweg für Hinweise. Die Security Rules sind die Vertrauensgrenze.
+SquadSpot ist ein Monorepo mit zwei nativen Clients und einem gemeinsamen Backend-Vertrag. Es gibt keinen eigenen Anwendungsserver: Firestore ist die einzige Datenquelle, Firebase Auth die einzige Identität, FCM der Transportweg für Hinweise. Die Security Rules sind die Vertrauensgrenze. Push-Nachrichten sendet ein kleiner Cloud-Functions-Dienst (TypeScript) im Ordner `shared/firestore/functions`.
 
 ## Überblick
 
@@ -17,7 +17,13 @@ SquadSpot ist ein Monorepo mit zwei nativen Clients und einem gemeinsamen Backen
 │ Firestore: users/{uid} · squads/{squadId} · locations/{uid}
 │ Auth (E-Mail/Passwort) · FCM (Token-Registrierung)    │
 │ Security Rules (shared/firestore/firestore.rules)     │
-└───────────────────────────────────────────────────────┘
+└──────────────────────────┬────────────────────────────┘
+                           │ Admin SDK
+              ┌────────────▼────────────────────────────┐
+              │ Cloud Functions (shared/firestore/functions)
+              │ notifySquadMemberJoined · notifyStaleLocations
+              │ cleanupSquadAlertState · sendSquadInvite
+              └─────────────────────────────────────────┘
 ```
 
 ## Entscheidungen mit Tragweite
@@ -89,8 +95,8 @@ Ein pausierter oder abgelaufener Standort wird nie als „live“ dargestellt. D
 - **Schichten:** `data/model` (Firestore-Contract), `data/remote` (Mappings, Auth, Fehlerübersetzung), `data/repository` (Auth, Squads, Standort, lokale Preferences, Widget), `domain/usecase` (Rundung, Statusauflösung, Distanz, Formatierer, Invite-Codes), `service`, `widget`, `ui`.
 - **Lokaler Cache:** DataStore Preferences speichert den Widget-Snapshot (JSON) und App-Einstellungen. Firestore bleibt die Wahrheit für alle sichtbaren Daten; die Offline-Persistenz des Firestore-SDK übernimmt das Caching der Lesedaten.
 - **Vordergrund-Service:** `LocationTrackingService` ist `foregroundServiceType="location"` und `START_STICKY`. Die Notification ist still, permanent und hat eine Aktion „Pause“ bzw. „Fortsetzen“, die `sharingMode` direkt setzt. Der Service beobachtet das Profil: Bei Pause, Timer oder leerer Squad-Liste werden Updates entfernt und das Dokument gelöscht; nach Ablauf des Timers oder einem Squad-Beitritt startet das Tracking mit einem frischen Fix.
-- **Widget:** `SquadSpotWidget` (Glance) liest den Snapshot aus DataStore, zeigt bis zu 4 Mitglieder und öffnet per Klick `MainActivity` mit der Squad-ID (dieselbe Auswahl wie beim Deep Link `squadspot://squad/{squadId}`). `RefreshWidgetAction` schreibt einen frischen Snapshot und ruft `updateAll`. `WidgetRefreshWorker` (WorkManager, 15 min) hält den Snapshot aktuell, wenn die App nicht aktiv ist.
-- **Deep Link:** `MainActivity` ist `singleTop` und verarbeitet den Intent-Extra `EXTRA_SQUAD_ID` sowie `squadspot://squad/{squadId}` in `onNewIntent`/`onCreate`; der AppViewModel wählt den Squad auf der Karte aus.
+- **Widget:** `SquadSpotWidget` (Glance) liest den Snapshot aus DataStore, zeigt bis zu 4 Mitglieder und öffnet per Klick den echten URI-Deep-Link `squadspot://squad/{squadId}`: Die Aktion startet `MainActivity` mit `Intent.ACTION_VIEW` und der URI als `data` (explizite Komponente, damit der Intent als Widget-PendingIntent erlaubt ist). `RefreshWidgetAction` schreibt einen frischen Snapshot und ruft `updateAll`. `WidgetRefreshWorker` (WorkManager, 15 min) hält den Snapshot aktuell, wenn die App nicht aktiv ist.
+- **Deep Link:** `MainActivity` ist `singleTop` und verarbeitet `squadspot://squad/{squadId}` in `onCreate`/`onNewIntent` aus `intent.data`. Zusätzlich liest sie den historischen Extra `EXTRA_SQUAD_ID` und die FCM-Extras `squadId`/`squad_id`, die bei System-Benachrichtigungen ankommen. Der AppViewModel wählt den Squad auf der Karte aus.
 
 ### iOS
 
@@ -99,7 +105,9 @@ Ein pausierter oder abgelaufener Standort wird nie als „live“ dargestellt. D
 - **Standort:** `LocationManager` kapselt `CLLocationManager` und den Berechtigungsstufenwechsel. `TrackingCoordinator` verbindet Profil und Pipeline, veröffentlicht Standorte, löscht bei Pause/ohne Squad und plant den Timer-Neustart als `Task`. `allowsBackgroundLocationUpdates` wird nur mit `Always` gesetzt.
 - **Karte:** SwiftUI `Map` mit `Annotation`-Pins (Liquid-Glass-Kreis, Initialen, Status-Punkt, Puls-Ring), horizontalem Squad-Picker und einem `.sheet` mit drei Detents (136 pt, 46 %, large). Der kollabierte Zustand erlaubt Interaktion mit der Karte dahinter.
 - **Widget:** Die Extension enthält nur `SquadSpotWidget.swift`, `SquadSpotWidgetBundle.swift`, `WidgetSnapshot.swift` und `SharedStore.swift`. Sie liest den JSON-Snapshot aus dem App-Group-`UserDefaults` (`group.de.ariendev.squadspot`, Schlüssel `widget_snapshot_json`). Der TimelineProvider liefert einen Eintrag und fordert mindestens nach 15 Minuten einen neuen an; die App ruft `WidgetCenter.reloadTimelines` nach Uploads, Einstellungsänderungen, Squad-Änderungen und Push-Eingängen auf.
-- **Deep Link:** `squadspot://squad/{squadId}` wird in `SquadSpotApp.onOpenURL` an `AppRouter` gegeben. Der Router setzt `pendingSquadId` und den Tab „Karte“; `MapView` konsumiert den Wert und wählt das Squad, auch wenn es erst nach dem Start geladen wird.
+- **Deep Link:** `squadspot://squad/{squadId}` wird in `SquadSpotApp.onOpenURL` an `AppRouter` gegeben. Der Router setzt `pendingSquadId` und den Tab „Karte“; `MapView` konsumiert den Wert und wählt das Squad, auch wenn es erst nach dem Start geladen wird. Das Widget setzt denselben Link über `.widgetURL`; Benachrichtigungs-Taps öffnen ihn über `PushNotificationManager.onOpenSquad`.
+- **Push:** `PushNotificationManager` registriert sich bei jedem Start mit Anmeldung erneut bei APNs (sofern Benachrichtigungen erlaubt sind) und lädt den FCM-Token in `users/{uid}.fcmTokens` hoch. APNs-Token werden manuell in `AppDelegate` an Firebase Messaging weitergereicht (`FirebaseAppDelegateProxyEnabled = false`). Vordergrund-Banner und Notification-Taps landen im `UNUserNotificationCenterDelegate`.
+- **Assets:** `Assets.xcassets` enthält `AppIcon` (alle iPhone-Größen und 1024 px) und `LaunchBackground`; die Startansicht nutzt die Farbe aus dem Katalog.
 
 ## Widget-Snapshot
 
@@ -113,7 +121,14 @@ Aktualisierung: Android DataStore-JSON, iOS App-Group-UserDefaults-JSON (Millise
 
 ## Push (FCM)
 
-Die Clients registrieren FCM-Tokens in `users/{uid}.fcmTokens` und entfernen sie beim Abmelden. Android empfängt Daten-Nachrichten in `SquadFcmService` und aktualisiert das Widget; iOS verarbeitet Vordergrund-Nachrichten und Taps in `PushNotificationManager` und öffnet bei `squadId` das passende Squad. Der Datenvertrag ist in `shared/firestore/SCHEMA.md` dokumentiert. Ein sendender Backend-Dienst (z. B. Cloud Functions) ist nicht Teil des Repositories; Notification-Payloads enthalten bewusst keine Koordinaten.
+Die Clients registrieren FCM-Tokens in `users/{uid}.fcmTokens` und entfernen sie beim Abmelden. Android liest den aktuellen Token nach Login und beim Start mit Anmeldung (`AuthRepository.syncCurrentFcmToken`) und empfängt Nachrichten in `SquadFcmService`; iOS erledigt Registrierung, Token-Sync, Vordergrund-Banner und Taps in `PushNotificationManager`. Der Sender liegt in `shared/firestore/functions`:
+
+- **`notifySquadMemberJoined`** (Firestore-Trigger auf `squads/{squadId}`): Meldet neue Mitglieder an die bisherigen Mitglieder und räumt `alertState` für ausgetretene Mitglieder auf.
+- **`cleanupSquadAlertState`** (Firestore-Trigger auf Delete von `squads/{squadId}`): löscht `alertState`-Dokumente des Squads.
+- **`notifyStaleLocations`** (Zeitplan alle 15 Minuten): Prüft aktiv teilende Mitglieder; ist `locations/{uid}.updatedAt` älter als 10 Minuten, erhalten die übrigen Mitglieder einmal pro Stale-Phase einen Hinweis. Der Zustand wird in `alertState/{squadId}_{memberUid}` gehalten (nur Admin SDK, für Clients gesperrt).
+- **`sendSquadInvite`** (Callable): Angemeldete Squad-Mitglieder können eine E-Mail-Adresse einladen; die Antwort ist immer `{ ok: true }`.
+
+Nachrichten werden als Notification + Data gesendet (Titel/Text für die Systemanzeige, dazu String-Daten mit `type`, `squadId`, `title`, `body`; keine Koordinaten). Android zeigt System-Nachrichten im Kanal `squadspot_updates` mit `ic_stat_location` (Manifest-Metadaten, Kanalanlage in `SquadSpotApp`); Taps öffnen `MainActivity` per URI bzw. `squadId`-Extra. iOS zeigt Vordergrund-Nachrichten als Banner und öffnet beim Tap das Squad. Ungültige Tokens entfernt der Sender automatisch. Der Datenvertrag steht in `shared/firestore/SCHEMA.md`.
 
 ## Firestore-Zugriffsmuster und Grenzen
 

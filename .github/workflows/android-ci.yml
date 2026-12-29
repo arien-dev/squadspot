@@ -46,7 +46,37 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Unit tests and debug APK
-        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee build.log
+
+      - name: Report build errors as annotation
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import os, re
+
+          log_path = "build.log"
+          if not os.path.exists(log_path):
+              print("::error title=Android build::Build failed before a log was written. Check the job steps above.")
+              raise SystemExit(0)
+
+          lines = open(log_path, errors="replace").read().splitlines()
+          picked = []
+          for index, line in enumerate(lines):
+              if re.search(r"(^e: |error:|FAILED|Execution failed|What went wrong|Caused by:|tests? completed, \d+ failed)", line):
+                  chunk = "\n".join(lines[max(0, index - 1):min(index + 3, len(lines))]).strip()
+                  if chunk and chunk not in picked:
+                      picked.append(chunk)
+
+          text = "\n\n".join(picked[:40]) if picked else "\n".join(lines[-90:])
+          text = text[:7000]
+
+          def escape(value: str) -> str:
+              return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+          print("::error title=Android build errors::" + escape(text))
+          PY
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

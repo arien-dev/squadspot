@@ -2,7 +2,7 @@ import { initializeApp } from "firebase-admin/app";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { getMessaging } from "firebase-admin/messaging";
 import { logger } from "firebase-functions";
-import { onDocumentUpdated } from "firebase-functions/v2/firestore";
+import { onDocumentDeleted, onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 
@@ -181,10 +181,22 @@ export const notifySquadMemberJoined = onDocumentUpdated(
     const after = event.data?.after.data() as SquadData | undefined;
     if (!after) return;
 
-    const joined = newMemberUids(memberUidsOf(before), memberUidsOf(after));
+    const beforeUids = memberUidsOf(before);
+    const members = memberUidsOf(after);
+
+    // Members who left no longer need their stale-alert bookkeeping.
+    const removed = beforeUids.filter((uid) => !members.includes(uid));
+    if (removed.length > 0) {
+      const batch = db.batch();
+      for (const uid of removed) {
+        batch.delete(db.collection(ALERT_STATE).doc(`${event.params.squadId}_${uid}`));
+      }
+      await batch.commit();
+    }
+
+    const joined = newMemberUids(beforeUids, members);
     if (joined.length === 0) return;
 
-    const members = memberUidsOf(after);
     const recipients = members.filter((uid) => !joined.includes(uid));
     if (recipients.length === 0) return;
 
@@ -201,6 +213,27 @@ export const notifySquadMemberJoined = onDocumentUpdated(
       recipients: recipients.length,
       sent,
     });
+  },
+);
+
+/**
+ * Removes server-side stale-alert state when the last member deletes a squad.
+ */
+export const cleanupSquadAlertState = onDocumentDeleted(
+  { document: "squads/{squadId}", region: REGION },
+  async (event) => {
+    const squadId = event.params.squadId;
+    const snapshot = await db.collection(ALERT_STATE).where("squadId", "==", squadId).get();
+    if (snapshot.empty) return;
+    const docs = snapshot.docs;
+    for (let index = 0; index < docs.length; index += 450) {
+      const batch = db.batch();
+      for (const doc of docs.slice(index, index + 450)) {
+        batch.delete(doc.ref);
+      }
+      await batch.commit();
+    }
+    logger.info("Squad alert state cleaned", { removed: docs.length });
   },
 );
 

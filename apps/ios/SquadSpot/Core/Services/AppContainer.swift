@@ -2,6 +2,8 @@ import Foundation
 
 /// Manual dependency container. It is created once in SquadSpotApp after
 /// FirebaseApp.configure() and passed explicitly through the view tree.
+/// MainActor-isolated because it owns the main-actor UI state services.
+@MainActor
 final class AppContainer {
     let sharedStore: SharedStore
     let firestoreService: FirestoreService
