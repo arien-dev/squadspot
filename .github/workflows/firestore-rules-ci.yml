@@ -48,3 +48,26 @@ jobs:
             --project demo-squadspot \
             --only firestore \
             "npm test"
+
+  functions:
+    name: Cloud Functions build & tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: shared/firestore/functions
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: shared/firestore/functions/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build and test
+        run: npm test

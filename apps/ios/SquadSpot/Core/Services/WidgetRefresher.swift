@@ -31,7 +31,7 @@ final class WidgetRefresher {
 
             var squads: [Squad] = []
             for squadId in profile.activeSquadIds {
-                if let squad = try? await firestore.fetchSquad(squadId: squadId), let squad {
+                if let squad = try? await firestore.fetchSquad(squadId: squadId) {
                     squads.append(squad)
                 }
             }

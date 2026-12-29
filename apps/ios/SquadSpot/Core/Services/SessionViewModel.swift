@@ -55,6 +55,9 @@ final class SessionViewModel {
             directory.start(uid: uid)
             trackingCoordinator.activate(uid: uid)
             pushManager.syncTokenIfPossible()
+            Task { [weak self] in
+                await self?.pushManager.registerIfAuthorizedAndSync()
+            }
         } else {
             phase = .signedOut
             directory.stop()

@@ -1,8 +1,6 @@
 package de.ariendev.squadspot.service
 
 import android.Manifest
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -57,16 +55,7 @@ class SquadFcmService : FirebaseMessagingService() {
         ) {
             return
         }
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
-            NotificationChannel(
-                UPDATES_CHANNEL_ID,
-                getString(R.string.updates_channel_name),
-                NotificationManager.IMPORTANCE_DEFAULT,
-            ).apply {
-                description = getString(R.string.updates_channel_description)
-            },
-        )
+        NotificationChannels.ensureUpdatesChannel(this)
 
         val data = message.data
         val body = data["body"] ?: message.notification?.body ?: when (data["type"]) {
@@ -74,12 +63,15 @@ class SquadFcmService : FirebaseMessagingService() {
             else -> "In deinem Squad hat sich etwas geändert."
         }
         val squadId = data["squadId"] ?: data["squad_id"]
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            if (!squadId.isNullOrBlank()) {
-                setData(Uri.parse(DeepLinks.squadUri(squadId)))
-                putExtra(DeepLinks.EXTRA_SQUAD_ID, squadId)
+        // Use the same URI deep link as the widget and external links.
+        val intent = if (!squadId.isNullOrBlank()) {
+            Intent(Intent.ACTION_VIEW, Uri.parse(DeepLinks.squadUri(squadId))).apply {
+                setClass(this@SquadFcmService, MainActivity::class.java)
             }
+        } else {
+            Intent(this@SquadFcmService, MainActivity::class.java)
+        }.apply {
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
         val pendingIntent = PendingIntent.getActivity(
             this,
@@ -87,7 +79,7 @@ class SquadFcmService : FirebaseMessagingService() {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notification = NotificationCompat.Builder(this, UPDATES_CHANNEL_ID)
+        val notification = NotificationCompat.Builder(this, NotificationChannels.UPDATES_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_location)
             .setContentTitle(data["title"] ?: "SquadSpot")
             .setContentText(body)
@@ -102,7 +94,6 @@ class SquadFcmService : FirebaseMessagingService() {
     }
 
     companion object {
-        private const val UPDATES_CHANNEL_ID = "squadspot_updates"
         private const val REQUEST_OPEN = 300
         private val NOTIFYING_TYPES = setOf("squad_member_joined", "squad_invite", "squad_location_stale")
     }

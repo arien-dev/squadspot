@@ -58,6 +58,16 @@ class AppViewModel @Inject constructor(
         .map { it as Boolean? }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    init {
+        // Keep the FCM token on the profile for users who were already signed
+        // in when the app process started.
+        viewModelScope.launch {
+            authRepository.observeAuthState().collect { uid ->
+                if (uid != null) authRepository.syncCurrentFcmToken()
+            }
+        }
+    }
+
     private val _selectedTab = MutableStateFlow(MainTab.MAP)
     val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
 

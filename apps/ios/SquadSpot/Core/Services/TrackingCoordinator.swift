@@ -188,7 +188,7 @@ final class TrackingCoordinator {
     /// and the next real fix arrives from LocationManager.
     private func refreshPublication(allowStaleLastKnown: Bool = false) async {
         guard let uid else { return }
-        guard let latest = try? await firestore.fetchUser(uid: uid), let latest else { return }
+        guard let latest = try? await firestore.fetchUser(uid: uid) else { return }
         profile = latest
 
         let now = Date()

@@ -1,6 +1,7 @@
 package de.ariendev.squadspot.data.repository
 
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.messaging.FirebaseMessaging
 import de.ariendev.squadspot.data.remote.AuthDataSource
 import de.ariendev.squadspot.data.remote.FirestorePaths
 import kotlinx.coroutines.tasks.await
@@ -21,6 +22,7 @@ class AuthRepository @Inject constructor(
 
     suspend fun signIn(email: String, password: String) {
         auth.signIn(email.trim().lowercase(), password)
+        syncCurrentFcmToken()
         widgetRefresher.refresh()
     }
 
@@ -42,6 +44,7 @@ class AuthRepository @Inject constructor(
             runCatching { auth.deleteCurrentUser() }
             throw error
         }
+        syncCurrentFcmToken()
         widgetRefresher.refresh()
     }
 
@@ -51,6 +54,17 @@ class AuthRepository @Inject constructor(
 
     suspend fun syncFcmToken(token: String) {
         squadRepository.syncFcmToken(token)
+    }
+
+    /**
+     * Reads the current FCM registration token and stores it on the signed-in
+     * profile. FirebaseMessaging only calls onNewToken when the token changes,
+     * so this also runs after login and whenever the app starts signed in.
+     */
+    suspend fun syncCurrentFcmToken() {
+        if (auth.currentUid == null) return
+        val token = runCatching { FirebaseMessaging.getInstance().token.await() }.getOrNull() ?: return
+        runCatching { squadRepository.syncFcmToken(token) }
     }
 
     suspend fun signOut() {

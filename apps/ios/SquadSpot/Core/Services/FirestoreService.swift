@@ -73,9 +73,9 @@ final class FirestoreService {
     func fetchMembers(squad: Squad) async -> [MemberSnapshot] {
         var members: [MemberSnapshot] = []
         for uid in squad.memberUids {
-            guard let user = try? await fetchUser(uid: uid), let user else { continue }
+            guard let user = try? await fetchUser(uid: uid) else { continue }
             let location = try? await fetchLocation(uid: uid)
-            members.append(MemberStatusResolver.snapshot(user: user, location: location ?? nil))
+            members.append(MemberStatusResolver.snapshot(user: user, location: location))
         }
         return members
     }

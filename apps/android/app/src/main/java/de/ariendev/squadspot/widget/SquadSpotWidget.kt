@@ -1,6 +1,8 @@
 package de.ariendev.squadspot.widget
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
@@ -10,8 +12,6 @@ import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.action.Action
-import androidx.glance.action.ActionParameters
-import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -80,7 +80,7 @@ class SquadSpotWidget : GlanceAppWidget() {
         val snapshot = WidgetSnapshotCodec.decode(raw)
         provideContent {
             GlanceTheme {
-                WidgetContent(snapshot)
+                WidgetContent(snapshot = snapshot, context = context.applicationContext)
             }
         }
     }
@@ -107,14 +107,33 @@ private val SecondaryText = ColorProvider(day = DaySecondary, night = NightSecon
 private val LiveAccent = ColorProvider(day = DayLive, night = NightLive)
 private val PausedProvider = ColorProvider(day = PausedColor, night = PausedColor)
 
-@Composable
-private fun WidgetContent(snapshot: WidgetSquadSnapshot?) {
-    val squadId = snapshot?.squadId
-    val openAction = if (squadId != null) {
-        actionStartActivity<MainActivity>(actionParametersOf(ActionParameters.Key<String>(DeepLinks.EXTRA_SQUAD_ID) to squadId))
-    } else {
-        actionStartActivity<MainActivity>()
+/**
+ * Opens MainActivity through the real URI deep link squadspot://squad/{squadId}.
+ * The explicit component keeps the intent allowed as a widget PendingIntent;
+ * MainActivity parses intent.data exactly like an external deep link.
+ */
+private fun openSquadAction(context: Context, squadId: String?): Action {
+    val intent = (
+        if (squadId != null) {
+            Intent(Intent.ACTION_VIEW, Uri.parse(DeepLinks.squadUri(squadId))).apply {
+                setClass(context, MainActivity::class.java)
+            }
+        } else {
+            Intent(context, MainActivity::class.java)
+        }
+    ).apply {
+        addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP,
+        )
     }
+    return actionStartActivity(intent)
+}
+
+@Composable
+private fun WidgetContent(snapshot: WidgetSquadSnapshot?, context: Context) {
+    val openAction = openSquadAction(context, snapshot?.squadId)
 
     Column(
         modifier = GlanceModifier

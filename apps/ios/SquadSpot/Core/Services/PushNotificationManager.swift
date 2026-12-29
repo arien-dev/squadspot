@@ -53,6 +53,18 @@ final class PushNotificationManager: NSObject, MessagingDelegate, UNUserNotifica
         }
     }
 
+    /// Re-registers for APNs when notifications are already allowed, then
+    /// syncs the FCM token. APNs registration is per app launch, so this must
+    /// run on every sign-in, not only right after the permission dialog.
+    func registerIfAuthorizedAndSync() async {
+        let granted = await notificationAuthorizationGranted()
+        guard granted else { return }
+        await MainActor.run {
+            UIApplication.shared.registerForRemoteNotifications()
+        }
+        syncTokenIfPossible()
+    }
+
     // MARK: - APNs forwarding (called from AppDelegate)
 
     func didRegisterForRemoteNotifications(deviceToken: Data) {

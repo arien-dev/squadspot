@@ -43,11 +43,15 @@ class MainActivity : ComponentActivity() {
 
     private fun handleDeepLink(intent: Intent?) {
         if (intent == null) return
-        val direct = intent.getStringExtra(DeepLinks.EXTRA_SQUAD_ID)
         val fromUri = intent.data
             ?.takeIf { it.scheme == DeepLinks.SCHEME && it.host == DeepLinks.HOST_SQUAD }
             ?.lastPathSegment
-        val squadId = direct?.takeIf { it.isNotBlank() } ?: fromUri?.takeIf { it.isNotBlank() }
+        // FCM system notifications put the data payload into the launch extras.
+        val fromFcm = intent.getStringExtra("squadId") ?: intent.getStringExtra("squad_id")
+        val direct = intent.getStringExtra(DeepLinks.EXTRA_SQUAD_ID)
+        val squadId = fromUri?.takeIf { it.isNotBlank() }
+            ?: direct?.takeIf { it.isNotBlank() }
+            ?: fromFcm?.takeIf { it.isNotBlank() }
         if (squadId != null) deepLinkRequests.value = squadId
     }
 }
