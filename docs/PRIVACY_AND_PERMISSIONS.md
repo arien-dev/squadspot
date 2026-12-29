@@ -8,13 +8,15 @@ Dieses Dokument beschreibt, welche Daten SquadSpot verarbeitet, wofür sie gebra
 |---|---|---|---|
 | UID, E-Mail, Anzeigename, Initialen | Anmeldung, Identität im Squad | `users/{uid}` | Eigenes Konto; Mitglieder gemeinsamer Squads sehen Name und Initialen |
 | FCM-Token | Push-Hinweise | `users/{uid}.fcmTokens` | Eigenes Konto (Rules: nur der Nutzer selbst schreibt/liest Tokens) |
+| Push-Nachrichtentext (Anzeigename, Squad-Name, ggf. Alter des Standorts) | Hinweis bei neuem Mitglied, veraltetem Standort oder Einladung | FCM / APNs, auf dem Empfängergerät | Empfängergerät inkl. Sperrbildschirm; Google Firebase Cloud Messaging, Apple APNs |
+| Server-Metadaten für Stale-Hinweise: Squad-ID, Mitglieds-UID, Standort-Update-Zeit, Hinweiszeit | Einmalige Benachrichtigung bei veraltetem Standort | `alertState/{squadId}_{memberUid}` (Firestore, nur Server) | Nur Cloud Functions (Admin SDK); für Clients komplett gesperrt |
 | Sharing-Modus, Timer-Ende, Präzision | Steuerung der Sichtbarkeit und Genauigkeit | `users/{uid}` | Mitglieder gemeinsamer Squads (Rules erlauben das Lesen des Profils) |
 | Squad-Name, Owner, Mitgliederliste, Invite-Code | Gruppenverwaltung | `squads/{squadId}` | Mitglieder und Inhaber des Codes |
 | Standort (Lat/Lng, Genauigkeit, Geschwindigkeit, Richtung) | Live-Karte und Widget | `locations/{uid}` | Mitglieder gemeinsamer Squads, nur solange aktiv geteilt wird |
 | Akkustand, Ladezustand | Einordnung der Aktualität | `locations/{uid}` | Mitglieder gemeinsamer Squads, nur solange aktiv geteilt wird |
 | Widget-Snapshot | Anzeige auf Home-/Lock-Screen | lokal (DataStore bzw. App Group) | Nur auf dem eigenen Gerät |
 
-Es gibt keine Werbe-IDs, kein Tracking über Squads hinweg, keine Standorthistorie und keine Übertragung von Koordinaten über Push-Nachrichten.
+Es gibt keine Werbe-IDs, kein Tracking über Squads hinweg, keine Standorthistorie und keine Übertragung von Koordinaten über Push-Nachrichten. Push-Texte werden über Google FCM und bei iOS über Apple APNs zugestellt und können auf dem Sperrbildschirm sichtbar sein; Nutzer können Benachrichtigungen in den Systemeinstellungen abschalten. Der Sender entfernt ungültige FCM-Tokens automatisch; `alertState`-Einträge werden gelöscht, sobald der Standort wieder frisch ist, das Mitglied pausiert, den Squad verlässt oder der Squad gelöscht wird.
 
 ## Rechtsgrundlagen und Zweckbindung
 
@@ -73,16 +75,17 @@ Hinweise:
 
 ## Empfänger und Auftragsverarbeiter
 
-- **Google Firebase / Google Cloud** (Authentication, Firestore, Cloud Messaging, ggf. Maps): Auftragsverarbeiter. Region der Firestore-Datenbank bei der Projektanlage wählen (z. B. `europe-west`). Firebase Auth und FCM sind globale Dienste; die Datenschutzerklärung muss die Übermittlung in Drittländer und die Standardvertragsklauseln des Anbieters benennen.
-- **Apple Push Notification service** (iOS): Zustellung von Push-Nachrichten.
+- **Google Firebase / Google Cloud** (Authentication, Firestore, Cloud Messaging, Cloud Functions als Push-Sender in der Region `europe-west1` oder per `FUNCTIONS_REGION`, ggf. Maps): Auftragsverarbeiter. Region der Firestore-Datenbank bei der Projektanlage wählen (z. B. `europe-west`). Firebase Auth und FCM sind globale Dienste; die Datenschutzerklärung muss die Übermittlung in Drittländer und die Standardvertragsklauseln des Anbieters benennen.
+- **Apple Push Notification service** (iOS): Zustellung von Push-Nachrichten. Der APNs-Schlüssel wird in Firebase hinterlegt.
 - **Apple Maps / MapKit** (iOS) und **Google Maps** (Android): Kartenanzeige. Beide Dienste erhalten den Kartenausschnitt bzw. Koordinaten zur Darstellung; die jeweiligen Datenschutzbestimmungen gelten zusätzlich.
 - Kein Verkauf, kein Teilen mit Werbenetzwerken, keine Datenbroker.
 
 ## Sicherheit
 
 - Firestore Security Rules verbieten standardmäßig alles. Lesen und Schreiben sind nur im beschriebenen Umfang möglich. Details und Testfälle: `shared/firestore/firestore.rules`, `shared/firestore/tests/rules.test.mjs`.
-- Es werden keine Standortkoordinaten in Logs, Analytics oder Push-Payloads geschrieben. Squad-IDs/Codes sind als Geheimnis zu behandeln und nicht in Crash-Reports oder Deep-Link-Analytics aufzunehmen.
-- FCM-Tokens sind personenbezogene Zugangsdaten; sie werden beim Abmelden entfernt und auf 10 pro Nutzer begrenzt.
+- Es werden keine Standortkoordinaten in Logs, Analytics oder Push-Payloads geschrieben. Squad-IDs/Codes sind als Geheimnis zu behandeln und nicht in Crash-Reports oder Deep-Link-Analytics aufzunehmen. Die Cloud Functions protokollieren nur Zähler (Empfänger, Erfolge), keine Squad-IDs, Tokens oder Koordinaten.
+- FCM-Tokens sind personenbezogene Zugangsdaten; sie werden beim Abmelden entfernt, auf 10 pro Nutzer begrenzt und bei ungültigen Tokens vom Sender aus dem Profil gelöscht.
+- `alertState` ist eine reine Server-Collection und durch die Catch-all-Regel für alle Clients gesperrt. Die Security Rules erlauben weiterhin nur die dokumentierten Zugriffe auf `users`, `squads` und `locations`.
 - Vor öffentlichem Start: Firebase App Check aktivieren, API-Keys auf Paket/Bundle und SHA-1/Team-ID beschränken, Debug-Logs aus Release-Builds entfernen, Firestore-Regeln erneut testen.
 
 ## Betroffenenrechte und Kontakt
