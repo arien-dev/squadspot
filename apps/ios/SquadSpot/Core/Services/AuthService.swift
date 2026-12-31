@@ -75,6 +75,10 @@ final class AuthService {
     }
 
     func signOut() async {
+        // Best effort: hide the last location from squad-mates right away.
+        if let uid = currentUid {
+            try? await client.from("locations").delete().eq("uid", value: uid).execute()
+        }
         try? await client.auth.signOut(scope: .local)
     }
 

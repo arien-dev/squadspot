@@ -8,6 +8,7 @@ SquadSpot nutzt **Supabase Free**. Es gibt keine Kreditkarte, kein „Pay as you
 
 - Ein Google- oder GitHub-Konto für Supabase (Anmeldung per E-Mail oder GitHub).
 - Zugriff auf das GitHub-Repository `arien-dev/squadspot` (oder deinen Fork) im Browser.
+- Für Passwort-Reset an Freunde: ein kostenloses SMTP-Konto (z. B. Brevo oder Resend, ohne Kreditkarte). Supabase' eingebauter Test-Mailversand liefert nur an Team-Adressen deines eigenen Projekts, siehe Schritt 3.
 - Etwa 15–30 Minuten Zeit.
 
 ## Was Supabase im Free-Tarif bietet (und was du wissen musst)
@@ -91,21 +92,29 @@ Wenn du das überspringst, funktioniert die App trotzdem; alte Zeilen bleiben da
 
 Wozu das gut ist: Der Link in der „Passwort vergessen“-E-Mail öffnet die Web-App. Dort erscheint dann das Formular **„Neues Passwort“**. Die Android- und iOS-App nutzen dieselbe Seite zum Zurücksetzen.
 
-> **E-Mail-Versand:** Supabase nutzt standardmäßig einen Test-Mailversand, der stark begrenzt ist (wenige Mails pro Stunde). Für einen Freundeskreis reicht das. Wenn später zuverlässig Mails ankommen sollen, kannst du unter **Authentication → SMTP Settings** einen eigenen SMTP-Anbieter mit kostenlosem Kontingent eintragen (z. B. Brevo oder Resend). Das ist optional.
+### E-Mail-Versand für Passwort-Reset (SMTP)
+
+Supabase' eingebauter Test-Mailversand verschickt E-Mails **nur an Adressen von Mitgliedern deines Supabase-Projekts** (also an dich selbst). An Freunde oder andere Nutzer wird der Versand mit „Email address not authorized“ abgelehnt. Damit „Passwort vergessen?“ für alle funktioniert, brauchst du einen eigenen SMTP-Versand – auch das geht kostenlos und nur im Browser:
+
+1. Lege bei einem Anbieter mit kostenlosem Kontingent ein Konto an, z. B. **Brevo** oder **Resend** (beide ohne Kreditkarte nutzbar; prüfe die aktuellen Gratis-Limits).
+2. Bestätige dort deine Absenderadresse.
+3. Im Supabase-Dashboard **Authentication → SMTP Settings** öffnen und Host, Port, Benutzername, Passwort und Absenderadresse eintragen. Speichern.
+4. Test: In der Web-App „Passwort vergessen?“ mit der Adresse eines Freundes auslösen.
+
+Ohne eigenen SMTP funktionieren Registrierung und Anmeldung normal; nur Passwort-Reset-Mails an andere Adressen kommen nicht an. Den Link zum Zurücksetzen des eigenen Team-Kontos kannst du trotzdem testen.
 
 ---
 
 ## Schritt 4: API-Werte holen
 
 1. Im Dashboard unten links auf das **Zahnrad → Project Settings**.
-2. Links **API** wählen.
-3. Notiere dir zwei Werte:
-   - **Project URL** – sieht aus wie `https://abcdefghijklmnop.supabase.co`
-   - **anon public** (unter „Project API keys“ bzw. im Reiter **Legacy anon, service_role API keys**) – ein langer Text, der mit `eyJ...` beginnt.  
-     Wichtig: Für `SUPABASE_ANON_KEY` diesen `eyJ...`-Schlüssel verwenden. Die neueren `sb_publishable_...`-Schlüssel funktionieren zwar in der Web-App, sind mit den mobilen Supabase-Bibliotheken (Android/iOS) aber nicht getestet.
+2. Notiere dir zwei Werte:
+   - **Project URL** – steht unter **Data API** (in älteren Dashboards unter **API**), sieht aus wie `https://abcdefghijklmnop.supabase.co`
+   - **Publishable key** – steht unter **API Keys**, beginnt mit `sb_publishable_...`. In älteren Dashboards heißt er **anon public** (Reiter „Legacy anon, service_role API keys“) und beginnt mit `eyJ...`.
+3. Trage als `SUPABASE_ANON_KEY` den **Publishable key** ein. Der Name der Variable bleibt aus Kompatibilitätsgründen gleich. Falls eine ältere App-Version damit Probleme meldet, funktioniert vorübergehend der Legacy-`anon public`-Key (`eyJ...`); Supabase kündigt die Legacy-Schlüssel Anfang 2027 an.
 4. Diese zwei Werte sind **öffentlich**. Sie dürfen in der Web-App und in der App stecken; die Sicherheitsregeln (RLS) schützen die Daten.
 
-> **Niemals** den **service_role**-Key (oder `secret`-Key) in eine App, eine Webseite, ein GitHub-Variable oder eine Nachricht kopieren. Der umgeht alle Sicherheitsregeln. SquadSpot braucht ihn nirgends.
+> **Niemals** den **service_role**-Key oder einen **`sb_secret_...`**-Key in eine App, eine Webseite, eine GitHub-Variable oder eine Nachricht kopieren. Der umgeht alle Sicherheitsregeln. SquadSpot braucht ihn nirgends.
 
 ---
 
@@ -118,7 +127,7 @@ Wozu das gut ist: Der Link in der „Passwort vergessen“-E-Mail öffnet die We
 3. Wechsle auf den Reiter **Variables** (nicht „Secrets“).
 4. **New repository variable**:
    - Name: `SUPABASE_URL` – Value: deine Project URL
-   - Name: `SUPABASE_ANON_KEY` – Value: dein anon public key
+   - Name: `SUPABASE_ANON_KEY` – Value: dein Publishable key (oder Legacy `anon public` key)
    - Optional (nur für Android-Karte): Name `MAPS_API_KEY` – Value: dein Google-Maps-API-Key (siehe unten)
 5. Speichern.
 
@@ -156,9 +165,9 @@ Ab jetzt wird die Web-App bei jedem Push auf `main` automatisch neu gebaut und v
 3. Erstelle einen Squad (z. B. „Freitagsrunde“). Der 6-stellige Code wird angezeigt; mit „Kopieren“ in die Zwischenablage.
 4. Öffne die Web-App in einem privaten Tab (oder einem anderen Browser) und registriere ein zweites Konto. Tippe auf **Beitreten**, gib den Code ein → beide Konten sehen sich in der Mitgliederliste.
 5. Melde dich ab und wieder an; teste „Passwort vergessen?“:
-   - E-Mail eingeben → „Passwort vergessen?“ → Postfach prüfen.
+   - E-Mail eingeben → „Passwort vergessen?“ → Postfach prüfen. Wichtig: Der eingebaute Test-Mailversand liefert nur an Team-Adressen deines Supabase-Projekts; für andere Adressen zuerst SMTP einrichten (Schritt 3).
    - Link antippen → die Web-App öffnet sich mit **„Neues Passwort“** → neues Passwort speichern → du bist angemeldet.
-   - Kommt keine Mail: Rate-Limit abwarten oder SMTP unter Authentication → SMTP Settings hinterlegen.
+   - Kommt keine Mail: SMTP-Einstellungen prüfen, Spam-Ordner ansehen oder ein paar Minuten warten (Rate-Limit).
 
 ### Optional: Android-App bauen und installieren
 
@@ -170,7 +179,7 @@ Ab jetzt wird die Web-App bei jedem Push auf `main` automatisch neu gebaut und v
 
 ### iOS-App
 
-Die iOS-App wird in der CI ohne Signierung gebaut (nur als Kompilierprüfung). Um sie auf einem echten iPhone zu installieren, brauchst du einen Mac oder einen Cloud-Mac mit Xcode 16.3+, XcodeGen und eine Apple-ID (kostenlose Entwickler-Signierung für 7 Tage). Die Anleitung zum lokalen Build steht im README. In `apps/ios/SquadSpot/Core/Config/SupabaseConfig.swift` trägst du Project URL und anon key ein (die CI erledigt das automatisch aus den Repository-Variablen).
+Die iOS-App wird in der CI ohne Signierung gebaut (nur als Kompilierprüfung). Um sie auf einem echten iPhone zu installieren, brauchst du einen Mac oder einen Cloud-Mac mit Xcode 16.3+, XcodeGen und eine Apple-ID (kostenlose Entwickler-Signierung für 7 Tage). Die Anleitung zum lokalen Build steht im README. In `apps/ios/SquadSpot/Core/Config/SupabaseConfig.swift` trägst du Project URL und Publishable key (oder Legacy anon key) ein (die CI erledigt das automatisch aus den Repository-Variablen).
 
 ---
 
@@ -182,7 +191,7 @@ Die iOS-App wird in der CI ohne Signierung gebaut (nur als Kompilierprüfung). U
   - Android: `SUPABASE_URL` und `SUPABASE_ANON_KEY` als Gradle-Property oder Umgebungsvariable.
   - iOS: Werte in `SupabaseConfig.swift` eintragen.
   - SQL-Tests: `cd shared/supabase/tests && npm ci && npm test`.
-- **Sicherheit:** Die Row-Level-Security-Regeln sind in der Migration fest verdrahtet. Ändere sie nicht in der Supabase-Oberfläche, ohne die Regeln im Repository anzupassen. Der anon key ist öffentlich; der service_role-Key bleibt geheim.
+- **Sicherheit:** Die Row-Level-Security-Regeln sind in der Migration fest verdrahtet. Ändere sie nicht in der Supabase-Oberfläche, ohne die Regeln im Repository anzupassen. Der Publishable/anon key ist öffentlich; der service_role-Key bzw. `sb_secret_...`-Key bleibt geheim.
 - **Grenzen:** Remote-Push (FCM/APNs) ist absichtlich nicht enthalten. Android zeigt lokale Hinweise, solange der Standort-Service läuft; iOS zeigt lokale Hinweise nur bei geöffneter App. Widgets funktionieren ohne Push. Standort teilen geht nur in den nativen Apps, nie im Browser.
 
 ## Fehlerbehebung
@@ -193,7 +202,7 @@ Die iOS-App wird in der CI ohne Signierung gebaut (nur als Kompilierprüfung). U
 | Nach Registrierung: „Konto erstellt. Bestätige die E-Mail-Adresse …“ | **Confirm email** ist noch an. Authentication → Sign In / Providers → Email → Confirm email ausschalten → speichern. Die E-Mail kann trotzdem bestätigt werden; danach Anmeldung möglich. |
 | „Diese E-Mail-Adresse wird bereits verwendet.“ | Konto existiert schon. Anmelden oder anderes Konto verwenden. |
 | „Keine Berechtigung …“ oder Datenbankfehler | Migration wurde nicht (vollständig) ausgeführt. SQL-Datei komplett kopieren und erneut im SQL Editor ausführen. |
-| Passwort-Reset-Mail kommt nicht an | Supabase-Testversand ist stark limitiert. Ein paar Minuten warten; für zuverlässigen Versand SMTP unter Authentication → SMTP Settings eintragen. |
+| Passwort-Reset-Mail kommt nicht an („Email address not authorized“) | Der eingebaute Test-Mailversand liefert nur an Team-Adressen des Supabase-Projekts. Unter **Authentication → SMTP Settings** eigenen SMTP-Versand (z. B. Brevo/Resend) eintragen; sonst Rate-Limit/Spam prüfen. |
 | Web lädt, aber Anmeldung sagt „Der Link ist ungültig oder abgelaufen“ | Der Reset-Link wurde schon benutzt oder ist abgelaufen. Neuen Link anfordern. |
 | Projekt pausiert (Dashboard zeigt „Paused“) | **Restore project** im Dashboard tippen (kostenlos), danach Keep-Alive-Workflow einmal manuell starten. |
 | Android-App: „Keine Netzwerkverbindung“ / Fehler bei Anmeldung | APK wurde ohne Supabase-Variablen gebaut (Platzhalter). Variablen anlegen, **Android CI** erneut starten, neues APK installieren. |
@@ -210,7 +219,8 @@ Die iOS-App wird in der CI ohne Signierung gebaut (nur als Kompilierprüfung). U
 - [ ] Zweites Konto tritt per Code bei; beide sehen sich in der Mitgliederliste.
 - [ ] Konto A lädt in der Android-App einen Standort hoch → Konto B sieht den Pin in App und Web; Konto A pausiert → Pin verschwindet.
 - [ ] Squad verlassen (letztes Mitglied) → Squad verschwindet; Konto löschen (App) → Anmeldung schlägt danach fehl.
-- [ ] Passwort-Reset-Mail öffnet die Web-App mit „Neues Passwort“.
+- [ ] Passwort-Reset-Mail öffnet die Web-App mit „Neues Passwort“ (eigenes SMTP bzw. Team-Adresse vorausgesetzt).
 - [ ] Fremdes Konto ohne gemeinsamen Squad sieht keine Profile, Squads oder Standorte (in der Web-Konsole oder per App-Test nicht sichtbar).
+- [ ] Zwei Konten in einem gemeinsamen Squad: Ein Konto kann per Konsole weder E-Mail noch `active_squad_ids` des anderen lesen und dessen andere Squads nicht ohne Code beitreten (direkter `profiles`-Select liefert nur die eigene Zeile; `get_squad_members` liefert keine E-Mail und keine Squad-IDs).
 - [ ] Keep-Alive-Workflow: `HTTP 200`.
 - [ ] GitHub Pages: Web-App unter `https://<dein-github-name>.github.io/squadspot/` erreichbar, nach Reload bleibt die Sitzung erhalten.

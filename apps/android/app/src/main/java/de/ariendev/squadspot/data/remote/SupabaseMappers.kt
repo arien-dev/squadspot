@@ -33,6 +33,7 @@ object SupabaseRpc {
     const val RENAME_SQUAD = "rename_squad"
     const val PUBLISH_LOCATION = "publish_location"
     const val DELETE_MY_ACCOUNT = "delete_my_account"
+    const val GET_SQUAD_MEMBERS = "get_squad_members"
 }
 
 @Serializable

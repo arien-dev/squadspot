@@ -20,7 +20,13 @@ struct RootView: View {
                 AuthView(container: container)
             case .signedIn:
                 if container.squadDirectory.profile == nil {
-                    SplashView()
+                    if let message = container.squadDirectory.errorMessage {
+                        DirectoryErrorView(message: message) {
+                            container.squadDirectory.retry()
+                        }
+                    } else {
+                        SplashView()
+                    }
                 } else if !container.sharedStore.onboardingCompleted {
                     OnboardingView(container: container)
                 } else {
@@ -29,6 +35,33 @@ struct RootView: View {
             }
         }
         .background(SquadTheme.background(scheme).ignoresSafeArea())
+    }
+}
+
+/// Shown when the signed-in user's profile could not be loaded (for example
+/// offline on first launch) so the app never stays on the splash screen.
+private struct DirectoryErrorView: View {
+    let message: String
+    let onRetry: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ZStack {
+            SquadTheme.background(scheme).ignoresSafeArea()
+            VStack(spacing: 16) {
+                BrandMark()
+                Text(message)
+                    .font(.squadBody)
+                    .foregroundStyle(SquadTheme.textSecondary(scheme))
+                    .multilineTextAlignment(.center)
+                SquadPrimaryButton(
+                    title: "Erneut versuchen",
+                    isLoading: false,
+                    action: onRetry
+                )
+            }
+            .padding(24)
+        }
     }
 }
 

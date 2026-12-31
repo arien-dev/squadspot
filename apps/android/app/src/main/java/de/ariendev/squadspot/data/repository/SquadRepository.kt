@@ -148,10 +148,9 @@ class SquadRepository @Inject constructor(
 
     suspend fun fetchMembers(squad: Squad): List<MemberSnapshot> {
         if (squad.memberUids.isEmpty()) return emptyList()
-        val profiles = supabase.from(SupabaseTables.PROFILES)
-            .select { filter { isIn("id", squad.memberUids) } }
-            .decodeRows<ProfileRow>()
-            .map { it.toUserProfile() }
+        // Profile rows are readable only by their owner; squad-mates (public
+        // fields only) come from get_squad_members().
+        val profiles = fetchSquadMembers()
             .associateBy { it.uid }
         val locations = runCatching {
             supabase.from(SupabaseTables.LOCATIONS)
@@ -314,6 +313,11 @@ class SquadRepository @Inject constructor(
         }
     }
 
+    private suspend fun fetchSquadMembers(): List<UserProfile> =
+        supabase.postgrest.rpc(SupabaseRpc.GET_SQUAD_MEMBERS)
+            .decodeRows<ProfileRow>()
+            .map { it.toUserProfile() }
+
     private suspend fun reload() {
         val uid = activeUid ?: return
         reload(uid)
@@ -343,10 +347,7 @@ class SquadRepository @Inject constructor(
             }
 
             val memberIds = (squads.flatMap { it.memberUids } + uid).distinct()
-            val profiles = supabase.from(SupabaseTables.PROFILES)
-                .select { filter { isIn("id", memberIds) } }
-                .decodeRows<ProfileRow>()
-                .map { it.toUserProfile() }
+            val profiles = fetchSquadMembers().filter { it.uid != uid }
             val locations = supabase.from(SupabaseTables.LOCATIONS)
                 .select { filter { isIn("uid", memberIds) } }
                 .decodeRows<LocationRow>()

@@ -223,6 +223,40 @@ as $$
   );
 $$;
 
+-- Public profile fields of the caller and everyone who shares at least one
+-- squad with them. Rows in public.profiles are only readable by their owner,
+-- so email and active_squad_ids of other members never leave the database.
+create or replace function public.get_squad_members()
+returns table (
+  id uuid,
+  display_name text,
+  initials text,
+  sharing_mode text,
+  sharing_precision text,
+  sharing_paused_until timestamptz,
+  created_at timestamptz,
+  updated_at timestamptz
+)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    p.id,
+    p.display_name,
+    p.initials,
+    p.sharing_mode,
+    p.sharing_precision,
+    p.sharing_paused_until,
+    p.created_at,
+    p.updated_at
+  from public.profiles p
+  where auth.uid() is not null
+    and (p.id = auth.uid() or public.shares_squad(p.id))
+  order by p.created_at, p.id;
+$$;
+
 -- ---------------------------------------------------------------------------
 -- Row level security
 -- ---------------------------------------------------------------------------
@@ -231,10 +265,14 @@ alter table public.profiles enable row level security;
 alter table public.squads enable row level security;
 alter table public.locations enable row level security;
 
+-- Only the owner can select a profile row directly. Squad members are read
+-- through public.get_squad_members(), which exposes public fields only.
+-- This also keeps email and active_squad_ids out of Realtime payloads that
+-- squad-mates could receive.
 drop policy if exists profiles_select on public.profiles;
 create policy profiles_select on public.profiles
   for select to authenticated
-  using (id = auth.uid() or public.shares_squad(id));
+  using (id = auth.uid());
 
 drop policy if exists profiles_update on public.profiles;
 create policy profiles_update on public.profiles
@@ -493,7 +531,7 @@ $$;
 --
 -- Rounds coordinates for "coarse" profiles, stamps server time and sets
 -- expires_at to 24 hours from now. When sharing is paused or the user has no
--- squad, the own location is removed and NULL is returned.
+-- squad, the own location is removed and an empty result set is returned.
 -- ---------------------------------------------------------------------------
 
 drop function if exists public.publish_location(
@@ -649,6 +687,9 @@ grant execute on function public.shares_squad(uuid) to authenticated;
 revoke all on function public.can_see_location(uuid) from public, anon;
 grant execute on function public.can_see_location(uuid) to authenticated;
 
+revoke all on function public.get_squad_members() from public, anon;
+grant execute on function public.get_squad_members() to authenticated;
+
 revoke all on function public.handle_new_user() from public, anon, authenticated;
 revoke all on function public.profiles_before_update() from public, anon, authenticated;
 
@@ -682,7 +723,10 @@ grant execute on function public.delete_my_account() to authenticated;
 -- Realtime
 --
 -- Clients subscribe to postgres_changes and reload their directory when a
--- row changes. Realtime applies the RLS policies above for each subscriber.
+-- row changes. Realtime applies the RLS policies above for each subscriber:
+-- profiles events reach only the owner, squads events reach members and
+-- locations events reach members who may see the location. Changes of other
+-- members arrive through squads/locations events or the periodic reload.
 -- REPLICA IDENTITY FULL lets Realtime evaluate policies on old rows too.
 -- ---------------------------------------------------------------------------
 

@@ -20,8 +20,8 @@ export const supabaseUrl = isPlaceholder(rawUrl)
   ? 'https://YOUR-PROJECT.supabase.co'
   : rawUrl.replace(/\/+$/, '');
 
-/** Public anon key. Safe to ship: access is controlled by row level security. */
-export const supabaseAnonKey = isPlaceholder(rawKey) ? 'YOUR_SUPABASE_ANON_KEY' : rawKey;
+/** Public publishable/anon key. Safe to ship: access is controlled by row level security. */
+export const supabaseAnonKey = isPlaceholder(rawKey) ? 'YOUR_SUPABASE_PUBLISHABLE_KEY' : rawKey;
 
 /** True when both Supabase values are present and not placeholders. */
 export const isSupabaseConfigured = !isPlaceholder(rawUrl) && !isPlaceholder(rawKey);

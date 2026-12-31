@@ -17,7 +17,7 @@ SquadSpot ist ein Monorepo mit zwei nativen Clients, einer Web-App und einem gem
 │ Supabase Free (Postgres + Auth + Realtime)                                            │
 │ profiles · squads · locations                                                         │
 │ RPCs: create_squad · join_squad · leave_squad · rename_squad · publish_location ·     │
-│       delete_my_account                                                               │
+│       delete_my_account · get_squad_members                                           │
 │ Trigger: auth.users → profiles; RLS-Helfer: shares_squad, can_see_location            │
 └───────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -34,9 +34,9 @@ Ein Squad wird unter `squads.id` gespeichert, wobei die ID der sechsstellige Inv
 
 `profiles.active_squad_ids` und `squads.member_uids` spiegeln die Mitgliedschaft als Arrays. Dadurch bleiben die bisherigen Client-Modelle und die RLS-Prüfungen einfach (`&&`-Überschneidung), und das Laden braucht nur vier Abfragen:
 
-1. eigenes Profil (`profiles` where `id = uid`)
+1. eigenes Profil (`profiles` where `id = uid`; einzige direkte Profilabfrage, liefert `email` und `active_squad_ids`)
 2. Squads (`squads` where `id in active_squad_ids`)
-3. Profile aller Mitglieder (`profiles` where `id in member_uids`)
+3. Profile aller Mitglieder über die RPC `get_squad_members()` (öffentliche Felder, ohne `email` und `active_squad_ids`)
 4. Standorte aller Mitglieder (`locations` where `uid in member_uids`)
 
 Konsistenz erzwingen die RPCs (alle Schreibzugriffe auf Mitgliedschaften laufen über sie) und Spaltenrechte: `authenticated` darf `profiles` nur in `display_name`, `initials`, `sharing_mode`, `sharing_precision`, `sharing_paused_until` ändern.
@@ -49,6 +49,7 @@ Konsistenz erzwingen die RPCs (alle Schreibzugriffe auf Mitgliedschaften laufen 
 | `join_squad(p_code)` | tritt bei; idempotent; max. 50 Mitglieder |
 | `leave_squad(p_squad_id)` | verlässt Squad; Owner-Übergabe an das alphabetisch erste verbleibende Mitglied; letztes Mitglied löscht den Squad; löscht den eigenen Standort, wenn kein Squad übrig ist |
 | `rename_squad(p_squad_id, p_name)` | benennt um (nur Mitglieder) |
+| `get_squad_members()` | liefert eigenes Profil und Profile aller Squad-Mitglieder mit öffentlichen Feldern (`id`, `display_name`, `initials`, `sharing_mode`, `sharing_precision`, `sharing_paused_until`, `created_at`, `updated_at`); niemals `email` oder `active_squad_ids` |
 | `publish_location(...)` | rundet bei „Grob“ auf zwei Nachkommastellen, prüft Wertebereiche, setzt `updated_at`/`expires_at` (24 h) und `squad_ids` serverseitig; gibt `[]` zurück und löscht die eigene Zeile, wenn pausiert, Timer läuft oder kein Squad existiert |
 | `delete_my_account()` | verlässt alle Squads, löscht Standort, Profil und `auth.users`-Zeile; Clients verifizieren vorher das Passwort per erneutem Login |
 
@@ -58,7 +59,7 @@ Alle RPCs sind `SECURITY DEFINER` mit festem `search_path`, laufen als Funktions
 
 RLS-Regeln auf `profiles` dürfen nicht direkt `profiles` abfragen (Endlosrekursion). Deshalb kapseln die `SECURITY DEFINER`-Funktionen `shares_squad(target)` und `can_see_location(owner)` die Prüfungen:
 
-- **profiles:** eigenes Profil oder gemeinsamer Squad (`active_squad_ids &&`). Auflisten ist damit faktisch auf die eigene Squad-Blase begrenzt.
+- **profiles:** nur das eigene Profil (`id = auth.uid()`). Direkte `SELECT`-Abfragen anderer Profile liefern null Zeilen, und Realtime sendet `profiles`-Änderungen nur an den Besitzer. Die öffentlichen Profilfelder aller Squad-Mitglieder liefert die `SECURITY DEFINER`-RPC `get_squad_members()` (ohne `email` und `active_squad_ids`). Dadurch können Mitglieder weder E-Mail-Adressen noch Invite-Codes anderer Squads lesen.
 - **squads:** nur eigene Mitgliedschaft.
 - **locations:** eigene Zeile oder (`expires_at > now()` und `sharing_mode <> 'paused'` und Zielprofil teilt aktiv (`live` oder `timed` mit abgelaufenem Timer) und gemeinsamer Squad).
 
@@ -74,7 +75,7 @@ Registrierung läuft über `supabase.auth.signUp` mit `options.data.display_name
 
 ### Realtime als Hinweis, nicht als Quelle
 
-Alle drei Clients abonnieren `postgres_changes` auf `profiles`, `squads` und `locations` (ohne Filter; RLS begrenzt die Zustellung). Jedes Ereignis löst einen **Reload der vier Abfragen** aus (entprellt ~300 ms). Zusätzlich lädt der Client spätestens nach 60 Sekunden neu (Web/Android 45–60 s, iOS 60 s). So bleiben fehlende Ereignisse, Reconnects oder RLS-Eigenheiten harmlos. Die Tabellen sind in `supabase_realtime` aufgenommen und haben `REPLICA IDENTITY FULL`, damit Realtime RLS auch für alte Zeilen prüfen kann.
+Alle drei Clients abonnieren `postgres_changes` auf `profiles`, `squads` und `locations` (ohne Filter; RLS begrenzt die Zustellung: `profiles`-Ereignisse erreichen nur den Besitzer, Änderungen anderer Mitglieder kommen über `squads`-/`locations`-Ereignisse oder spätestens beim Fallback-Reload). Jedes Ereignis löst einen **Reload des Verzeichnisses** aus (Profil, Squads, `get_squad_members`, Standorte; entprellt ~300 ms). Zusätzlich lädt der Client spätestens nach 60 Sekunden neu (Web/Android 45–60 s, iOS 60 s). So bleiben fehlende Ereignisse, Reconnects oder RLS-Eigenheiten harmlos. Die Tabellen sind in `supabase_realtime` aufgenommen und haben `REPLICA IDENTITY FULL`, damit Realtime RLS auch für alte Zeilen prüfen kann.
 
 ## Datenfluss
 
@@ -110,7 +111,7 @@ Die Distanz wird nur zwischen zwei sichtbaren Pins berechnet (Haversine bzw. `CL
 
 - **Registrierung:** `signUp` mit E-Mail, Passwort und Metadaten `display_name`; Validierung im Client (Name 2–60 Zeichen, Passwort ≥ 8). Der Profil-Trigger legt die Zeile an. Ist „Confirm email“ in Supabase aktiv, liefert `signUp` keine Sitzung; die App zeigt dann einen erklärenden Hinweis. Bestehende E-Mail-Adressen werden über `identities: []` bzw. den Fehlercode `user_already_exists` erkannt.
 - **Anmeldung:** `signInWithPassword` (E-Mail kleingeschrieben/geschnitten).
-- **Passwort-Reset:** `resetPasswordForEmail`; der Link öffnet die in Supabase konfigurierte Site URL (Web-App). Die Web-App erkennt `PASSWORD_RECOVERY` bzw. `type=recovery` und zeigt das Formular „Neues Passwort“ (`updateUser({ password })`). Apps rufen `resetPasswordForEmail` ohne Redirect auf und nutzen dieselbe Seite.
+- **Passwort-Reset:** `resetPasswordForEmail`; der Link öffnet die in Supabase konfigurierte Site URL (Web-App). Die Web-App erkennt `PASSWORD_RECOVERY` bzw. `type=recovery` und zeigt das Formular „Neues Passwort“ (`updateUser({ password })`); bei abgelaufenen oder ungültigen Links (`error`/`error_code` in der URL) erscheint auf der Anmeldeseite „Der Link ist ungültig oder abgelaufen …“. Apps rufen `resetPasswordForEmail` ohne Redirect auf und nutzen dieselbe Seite. Der eingebaute Test-Mailversand liefert nur an Team-Adressen des Supabase-Projekts; für andere Empfänger ist eigener SMTP-Versand nötig (Authentication → SMTP Settings).
 - **Konto löschen (Apps):** Passwort abfragen, `signInWithPassword(email, passwort)` als erneute Bestätigung (Fehler → „Das Passwort ist falsch.“), dann `rpc("delete_my_account")`, danach lokal abmelden und lokale Daten/Widget leeren. Die RPC entfernt Mitgliedschaften inklusive Owner-Übergabe, Standort, Profil und `auth.users`-Zeile.
 - **Squad verlassen:** Owner-Übergabe an das alphabetisch erste verbleibende Mitglied (by uid text); letztes Mitglied löscht den Squad. Jeder Client zeigt vorher einen passenden Bestätigungstext.
 
@@ -121,7 +122,7 @@ Die Distanz wird nur zwischen zwei sichtbaren Pins berechnet (Haversine bzw. `CL
 - **DI:** Hilt (`di/AppModule.kt`) stellt den `SupabaseClient` (Auth, Postgrest, Realtime), `FusedLocationProviderClient`, Repositories und Use Cases bereit. ViewModels sind `@HiltViewModel`.
 - **Konfiguration:** `BuildConfig.SUPABASE_URL` und `BuildConfig.SUPABASE_ANON_KEY` aus Gradle-Property/Umgebungsvariable (Platzhalter als Default). Kein `google-services.json` mehr.
 - **Schichten:** `data/model` (unveränderte camelCase-Modelle, Millisekunden-Timestamps), `data/remote` (Supabase-DTOs, Mapper, Auth, Fehlerübersetzung), `data/repository` (Auth, Squads, Standort, lokale Preferences, Widget), `domain/usecase` (Rundung, Statusauflösung, Distanz, Formatierer, Invite-Codes), `service`, `widget`, `ui`.
-- **Daten:** `SquadRepository` hält einen Snapshot-Store (StateFlow) mit eigenem Profil, Squads, Mitgliederprofilen und sichtbaren Standorten. `SquadRepository` lädt bei Realtime-Ereignissen (entprellt 300 ms) und alle 45 Sekunden neu; ein 30-Sekunden-Ticker berechnet Status neu. Öffentliche Flows (`profileFlow`, `squadsFlow`, `membersFlow`, `squadFlow`, `locationFlow`) bleiben für die UI stabil.
+- **Daten:** `SquadRepository` hält einen Snapshot-Store (StateFlow) mit eigenem Profil, Squads, Mitgliederprofilen (über `get_squad_members()`) und sichtbaren Standorten. `SquadRepository` lädt bei Realtime-Ereignissen (entprellt 300 ms) und alle 45 Sekunden neu; ein 30-Sekunden-Ticker berechnet Status neu. Öffentliche Flows (`profileFlow`, `squadsFlow`, `membersFlow`, `squadFlow`, `locationFlow`) bleiben für die UI stabil.
 - **Lokaler Cache:** DataStore Preferences speichert den Widget-Snapshot und App-Einstellungen. Supabase ist die Wahrheit für alle sichtbaren Daten; die UI hält den zuletzt geladenen Snapshot im Speicher.
 - **Vordergrund-Service:** `LocationTrackingService` ist `foregroundServiceType="location"` und `START_STICKY`. Die Notification ist still, permanent und hat eine Aktion „Pause“ bzw. „Fortsetzen“, die `sharingMode` direkt setzt. Der Service beobachtet das Profil: Bei Pause, Timer oder leerer Squad-Liste werden Updates entfernt und die Zeile gelöscht; nach Ablauf des Timers oder einem Squad-Beitritt startet das Tracking mit einem frischen Fix. Standort-Uploads laufen über `publish_location`.
 - **Hinweise:** `SquadUpdateNotifier` erzeugt lokale Benachrichtigungen (neues Mitglied, Standort > 10 Minuten alt, einmal pro Stale-Phase) über den bestehenden Kanal `squadspot_updates`, dedupliziert, mit Deep Link `squadspot://squad/{squadId}`. Es gibt keinen Fern-Push-Empfänger mehr.
@@ -130,9 +131,9 @@ Die Distanz wird nur zwischen zwei sichtbaren Pins berechnet (Haversine bzw. `CL
 
 ### iOS
 
-- **DI:** `AppContainer` erzeugt den `SupabaseClient` (URL und anon key aus `SupabaseConfig`) und die Services und reicht sie explizit in die Views. `SessionViewModel` beobachtet den Auth-Stream (`authStateChanges`) und startet/beendet `SquadDirectory`, `TrackingCoordinator` und Widget-Refresh.
+- **DI:** `AppContainer` erzeugt den `SupabaseClient` (URL und Publishable/anon key aus `SupabaseConfig`) und die Services und reicht sie explizit in die Views. `SessionViewModel` beobachtet den Auth-Stream (`authStateChanges`; auch das anfängliche Ereignis mit `nil` beendet den Ladezustand) und startet/beendet `SquadDirectory`, `TrackingCoordinator` und Widget-Refresh.
 - **State:** `@Observable`-Klassen (`SquadDirectory`, `SessionViewModel`, ViewModels, `AppRouter`, `SharedStore`) mit `@MainActor` für UI-nahe Typen. Views lesen den State direkt und binden ihn über `@Bindable` bzw. `@State`.
-- **Daten:** `SupabaseService` kapselt PostgREST-Abfragen, RPCs und die snake_case-DTOs; `SquadDirectory` lädt die vier Abfragen, abonniert Realtime-Änderungen (entprellt) und lädt alle 60 Sekunden nach. Lokale Hinweise (neues Mitglied, Standort veraltet) werden bei Änderungen erzeugt.
+- **Daten:** `SupabaseService` kapselt PostgREST-Abfragen, RPCs und die snake_case-DTOs; `SquadDirectory` lädt eigenes Profil, Squads, Mitgliederprofile (`get_squad_members()`) und Standorte, abonniert Realtime-Änderungen (entprellt), lädt alle 60 Sekunden nach und wiederholt einen fehlgeschlagenen Erststart bis zu viermal (danach Fehleransicht mit „Erneut versuchen“). Lokale Hinweise (neues Mitglied, Standort veraltet) werden bei Änderungen erzeugt. Beim Abmelden löscht die App die eigene Standortzeile (best effort), damit der letzte Standort nicht bis zum Ablauf sichtbar bleibt.
 - **Standort:** `LocationManager` kapselt `CLLocationManager` und den Berechtigungsstufenwechsel. `TrackingCoordinator` verbindet Profil und Pipeline, veröffentlicht Standorte per `publish_location`, löscht bei Pause/ohne Squad und plant den Timer-Neustart als `Task`. `allowsBackgroundLocationUpdates` wird nur mit `Always` gesetzt.
 - **Karte:** SwiftUI `Map` mit `Annotation`-Pins (Liquid-Glass-Kreis, Initialen, Status-Punkt, Puls-Ring), horizontalem Squad-Picker und einem `.sheet` mit drei Detents (136 pt, 46 %, large).
 - **Widget:** Die Extension enthält nur `SquadSpotWidget.swift`, `SquadSpotWidgetBundle.swift`, `WidgetSnapshot.swift` und `SharedStore.swift`. Sie liest den JSON-Snapshot aus dem App-Group-`UserDefaults` (`group.de.ariendev.squadspot`, Schlüssel `widget_snapshot_json`). Der TimelineProvider liefert einen Eintrag und fordert mindestens nach 15 Minuten einen neuen an; die App ruft `WidgetCenter.reloadTimelines` nach Uploads, Einstellungsänderungen, Squad-Änderungen und lokalen Hinweisen auf.
@@ -143,8 +144,8 @@ Die Distanz wird nur zwischen zwei sichtbaren Pins berechnet (Haversine bzw. `CL
 ### Web
 
 - **Stack:** React 19, Vite, TypeScript (strict), `@supabase/supabase-js`, Leaflet 1.9 mit OpenStreetMap-Kacheln. Einstieg: `apps/web/src/main.tsx`, Konfiguration aus `VITE_SUPABASE_URL` und `VITE_SUPABASE_ANON_KEY`.
-- **Auth:** `lib/auth.ts` kapselt Registrierung (`signUp` mit `display_name`), Anmeldung, Passwort-Reset, Passwortänderung und Abmeldung. `hooks/useAuthUser.ts` beobachtet die Sitzung; `hooks/usePasswordRecovery.ts` erkennt den Reset-Link und `App.tsx` zeigt dann `ResetPasswordView`.
-- **Daten:** `hooks/useSquadDirectory.ts` lädt eigenes Profil → Squads → Profile → Standorte, abonniert Realtime-Ereignisse (entprellt 300 ms) und lädt alle 60 Sekunden nach (mit kurzen Wiederholungen, falls das Profil direkt nach der Registrierung noch fehlt). Statusauflösung und Distanz in `lib/domain.ts` sind identisch zu den Apps. Keine Standort-Schreibzugriffe.
+- **Auth:** `lib/auth.ts` kapselt Registrierung (`signUp` mit `display_name`), Anmeldung, Passwort-Reset, Passwortänderung und Abmeldung. `hooks/useAuthUser.ts` beobachtet die Sitzung; `hooks/usePasswordRecovery.ts` erkennt den Reset-Link (und abgelaufene/ungültige Links mit `error`/`error_code`), `App.tsx` zeigt dann `ResetPasswordView` bzw. den Hinweis auf der Anmeldeseite.
+- **Daten:** `hooks/useSquadDirectory.ts` lädt eigenes Profil → Squads → Mitgliederprofile (`get_squad_members()`) → Standorte, abonniert Realtime-Ereignisse (entprellt 300 ms) und lädt alle 60 Sekunden nach (mit kurzen Wiederholungen, falls das Profil direkt nach der Registrierung noch fehlt). Statusauflösung und Distanz in `lib/domain.ts` sind identisch zu den Apps. Keine Standort-Schreibzugriffe.
 - **Schreiben:** `lib/squads.ts` ruft nur `create_squad` und `join_squad` auf. Es gibt keine Konto-Löschung, kein Verlassen und kein Umbenennen im Web.
 - **Karte:** `components/MapPanel.tsx` erstellt die Leaflet-Karte einmal, pflegt Marker als `divIcon` mit Initialen, Status-Punkt und Puls-Ring bei Update < 2 Min., passt den Ausschnitt pro Squad einmalig an und zentriert auf ein ausgewähltes Mitglied. Kacheln werden per CSS-Filter monochrom (hell) bzw. invertiert (dunkel) dargestellt.
 - **UI:** `AuthView` (Anmelden/Registrieren/Passwort-Reset), `ResetPasswordView` (Neues Passwort), `Dashboard` (Kopfzeile, Seitenpanel mit Squad-Auswahl, Invite-Code-Kopieren, Mitgliederliste, Formulare) und `ConfigMissing` (Einrichtungsseite, wenn URL/Key fehlen). Standort-Teilen ist in der UI deutlich als App-Funktion markiert; der Browser fragt nie nach dem Standort.
@@ -172,11 +173,11 @@ Payloads enthalten keine Koordinaten und verlassen das Gerät nicht. Android zei
 
 ## Betrieb, Grenzen und Sicherheit
 
-- **SQL-Tests:** `shared/supabase/tests/run-tests.mjs` führt die Migration in PGlite aus und prüft 75 Fälle (Trigger, Grants, RLS, RPCs, Limits, Owner-Übergabe, Kontolöschung, Idempotenz).
+- **SQL-Tests:** `shared/supabase/tests/run-tests.mjs` führt die Migration in PGlite aus und prüft 84 Fälle (Trigger, Grants, RLS, RPCs inklusive `get_squad_members`, Limits, Owner-Übergabe, Kontolöschung, Idempotenz).
 - **Schreiblast:** Ein bewegter Client ruft `publish_location` etwa alle 10–15 Sekunden auf. Das ist ein einzelnes Upsert pro Nutzer; die RLS-Abfragen betreffen nur die eigene Squad-Blase.
 - **Aufräumen:** `expires_at` blendet Standorte nach 24 Stunden sofort aus (RLS). Ein optionaler pg_cron-Job (in der Migration eingerichtet, falls pg_cron verfügbar ist) löscht abgelaufene Zeilen danach.
-- **Free-Tarif:** Supabase pausiert Projekte nach 7 Tagen ohne Datenbankanfrage. `.github/workflows/keepalive.yml` sendet täglich einen leichten `profiles`-Select mit dem anon key (RLS liefert 0 Zeilen, HTTP 200). Ein pausiertes Projekt lässt sich im Dashboard kostenlos wiederherstellen. Free-Projekte haben keine Backups.
-- **Rate-Limits:** Supabase Auth hat eigene Grenzen (Registrierung, Passwort-Reset, E-Mail-Versand). Der mitgelieferte Test-Mailversand ist stark begrenzt; für zuverlässige Passwort-Reset-Mails kann ein eigener SMTP-Anbieter hinterlegt werden.
+- **Free-Tarif:** Supabase pausiert Projekte nach 7 Tagen ohne Datenbankanfrage. `.github/workflows/keepalive.yml` sendet täglich einen leichten `profiles`-Select mit dem Publishable/anon key im `apikey`-Header (RLS liefert 0 Zeilen, HTTP 200). Ein pausiertes Projekt lässt sich im Dashboard kostenlos wiederherstellen. Free-Projekte haben keine Backups.
+- **Rate-Limits:** Supabase Auth hat eigene Grenzen (Registrierung, Passwort-Reset, E-Mail-Versand). Der eingebaute Test-Mailversand liefert nur an Team-Adressen des Supabase-Projekts; für Passwort-Reset-Mails an andere Nutzer muss ein eigener SMTP-Anbieter hinterlegt werden (Authentication → SMTP Settings, z. B. Brevo/Resend mit kostenlosem Kontingent).
 - **Fehlerverhalten:** Standort-Uploads und Widget-Refreshes sind „best effort“ und werden beim nächsten Fix bzw. Timer wiederholt. Auth- und Squad-Aktionen zeigen deutsche Fehlermeldungen und blockieren Doppelklicks über einen Pending-Zustand. Ein fehlgeschlagener Upload hinterlässt kein als „live“ markiertes altes Dokument, weil der Status zusätzlich aus `updated_at` berechnet wird.
 
 ## Designsystem

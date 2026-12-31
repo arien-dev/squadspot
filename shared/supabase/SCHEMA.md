@@ -27,6 +27,12 @@ PGlite in [`tests/run-tests.mjs`](tests/run-tests.mjs).
 A profile row is created automatically by an `auth.users` trigger on sign-up.
 The display name comes from `signUp(..., options.data.display_name)`; the email
 local part is the fallback. Clients never insert or delete profiles directly.
+A profile row is readable only by its owner (`id = auth.uid()`), and Realtime
+sends `profiles` changes only to the owner. Squad-mates read the public fields
+(`id`, `display_name`, `initials`, `sharing_mode`, `sharing_precision`,
+`sharing_paused_until`, `created_at`, `updated_at`) through the
+`get_squad_members` RPC; `email` and `active_squad_ids` (with other squads'
+invite codes) never leave the database for other members.
 
 ### `squads`
 
@@ -71,14 +77,16 @@ optional `pg_cron` job; RLS hides expired rows even without it.
 | `rename_squad` | `p_squad_id` text, `p_name` text | squad row | Any member. Error: `Keine Berechtigung für diesen Squad.` |
 | `publish_location` | `p_lat`, `p_lng`, `p_accuracy_meters`, `p_speed_mps`, `p_heading`, `p_battery_level`, `p_is_charging` | set of location rows | **Returns an array**: one row when published, an empty array when sharing is paused, a timer is running, or the user has no squad (the old row is deleted in that case). Error: `Ungültige Standortdaten.` |
 | `delete_my_account` | none | void | Removes all memberships (with owner transfer), location, profile and auth user. The client verifies the password first with `signInWithPassword` (re-authentication). |
+| `get_squad_members` | none | rows of public profile fields | Caller plus everyone who shares at least one squad. Columns: `id`, `display_name`, `initials`, `sharing_mode`, `sharing_precision`, `sharing_paused_until`, `created_at`, `updated_at` — never `email` or `active_squad_ids`. |
 
 All RPCs require a signed-in user; calling them anonymously is denied by
 Postgres privileges. Common error message: `Du bist nicht angemeldet.`.
 
 ## Row level security (what clients can read)
 
-- **profiles:** own row plus rows of users that share at least one squad ID
-  (`active_squad_ids &&`). Nobody else.
+- **profiles:** direct `SELECT` returns only the own row (`id = auth.uid()`).
+  Squad-mates are loaded through `get_squad_members()`, which returns public
+  fields only (no `email`, no `active_squad_ids`). Nobody else is visible.
 - **squads:** only rows where `auth.uid() = any(member_uids)`. Outsiders and
   anonymous users see nothing, even with the squad code. Joining works only
   through `join_squad`.
@@ -108,7 +116,11 @@ recomputed by a trigger.
   `redirectTo` = its own page URL). The Supabase Site URL / Redirect URLs must
   point to the web app (see `docs/SUPABASE_SETUP.md`). The web app shows a
   "new password" form when Supabase fires `PASSWORD_RECOVERY` (or the URL has
-  `type=recovery`) and calls `updateUser({ password })`.
+  `type=recovery`) and calls `updateUser({ password })`. Expired/invalid links
+  redirect with `error` / `error_code` (`otp_expired`); the web app then shows
+  `Der Link ist ungültig oder abgelaufen. Fordere auf der Anmeldeseite eine neue E-Mail an.`
+  Supabase's built-in test mailer only delivers to project team addresses;
+  real users need custom SMTP (Authentication → SMTP Settings).
 - **Sign out:** `signOut()`.
 - **Session observation:** use the SDK's auth state/session stream. The user id
   is `session.user.id` (this is `uid` everywhere).
@@ -140,13 +152,16 @@ recomputed by a trigger.
 
 ## Client data loading (all clients)
 
-1. Select own profile: `profiles` where `id = uid` (single).
+1. Select own profile: `profiles` where `id = uid` (single). This is the only
+   way to read `email` and `active_squad_ids`; RLS returns only the own row.
 2. `activeSquadIds = profile.active_squad_ids`; if non-empty select
    `squads` where `id in activeSquadIds`.
-3. `memberUids` = unique union of all `squads.member_uids`.
-4. Select `profiles` where `id in memberUids` and `locations` where
-   `uid in memberUids`. RLS returns only rows the user may see; members whose
-   location is missing/paused simply have `null`.
+3. `memberUids` = unique union of all `squads.member_uids` (plus own uid).
+4. Call the RPC `get_squad_members` for the public profile fields of all
+   squad-mates (ignore/keep the own row from step 1 — the RPC omits `email`
+   and `active_squad_ids`). Select `locations` where `uid in memberUids`.
+   RLS returns only rows the user may see; members whose location is
+   missing/paused simply have `null`.
 5. Map rows to the existing client models:
    - Profile: `id → uid`, `display_name → displayName`, `sharing_mode → sharingMode`,
      etc. There are **no** `fcmTokens` anymore.
@@ -163,10 +178,13 @@ recomputed by a trigger.
 
 Subscribe to Postgres changes on `public.profiles`, `public.squads` and
 `public.locations` (event `*`, no server-side filter needed; RLS limits what
-each subscriber receives). On every event, **reload the directory** using the
-queries above (debounce ~300 ms). Treat events only as change hints, never as
-the data source. Reload at least every 60 seconds as a fallback. Unsubscribe
-when the user signs out.
+each subscriber receives: `profiles` events reach only the owner, `squads`
+and `locations` events reach the relevant squad-mates). On every event,
+**reload the directory** using the queries above (debounce ~300 ms). Treat
+events only as change hints, never as the data source. Reload at least every
+60 seconds as a fallback (this also picks up changes of other members'
+profiles such as display name or pause state when no squads/locations event
+fires). Unsubscribe when the user signs out.
 
 ## Notifications (no remote push)
 

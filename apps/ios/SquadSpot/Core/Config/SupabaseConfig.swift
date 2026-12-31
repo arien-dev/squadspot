@@ -4,8 +4,9 @@ import Foundation
 ///
 /// The checked-in values are placeholders so the project builds without any
 /// local configuration. CI replaces the two placeholders from the repository
-/// variables `SUPABASE_URL` and `SUPABASE_ANON_KEY` before generating the
-/// Xcode project (see docs/SUPABASE_SETUP.md). Never check in real secrets.
+/// variables `SUPABASE_URL` and `SUPABASE_ANON_KEY` (Publishable key
+/// `sb_publishable_…`, or the legacy anon public key `eyJ…`) before generating
+/// the Xcode project (see docs/SUPABASE_SETUP.md). Never check in real secrets.
 enum SupabaseConfig {
     static let urlString = "https://YOUR-PROJECT.supabase.co"
     static let anonKey = "YOUR_SUPABASE_ANON_KEY"

@@ -24,6 +24,8 @@ final class SquadDirectory {
     @ObservationIgnored private var memberLocations: [String: LocationFix] = [:]
     @ObservationIgnored private var tickerTask: Task<Void, Never>?
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
+    @ObservationIgnored private var initialRetryTask: Task<Void, Never>?
+    @ObservationIgnored private var initialRetryCount = 0
     @ObservationIgnored private var subscribeTask: Task<Void, Never>?
     @ObservationIgnored private var channel: RealtimeChannelV2?
     @ObservationIgnored private var realtimeSubscriptions: [RealtimeSubscription] = []
@@ -66,6 +68,8 @@ final class SquadDirectory {
         tickerTask = nil
         reloadTask?.cancel()
         reloadTask = nil
+        initialRetryTask?.cancel()
+        initialRetryTask = nil
         subscribeTask?.cancel()
         subscribeTask = nil
         realtimeSubscriptions = []
@@ -80,6 +84,7 @@ final class SquadDirectory {
         isLoading = false
         needsReload = false
         didLoadOnce = false
+        initialRetryCount = 0
         knownMemberUids = []
         knownMembersBySquad = [:]
         staleKeys = []
@@ -132,24 +137,60 @@ final class SquadDirectory {
         }
     }
 
+    /// Retries the first directory load after an error (button on the error view).
+    func retry() {
+        guard uid != nil else { return }
+        initialRetryTask?.cancel()
+        initialRetryTask = nil
+        initialRetryCount = 0
+        errorMessage = nil
+        scheduleReload(debounce: false)
+    }
+
     private func reload() async {
         guard let uid else { return }
         isLoading = true
         do {
             let data = try await supabase.loadDirectory(uid: uid)
             if self.uid == uid {
-                apply(data, uid: uid)
-                errorMessage = nil
+                if data.profile != nil {
+                    initialRetryTask?.cancel()
+                    initialRetryTask = nil
+                    initialRetryCount = 0
+                    apply(data, uid: uid)
+                    errorMessage = nil
+                } else {
+                    // The sign-up trigger normally creates the profile synchronously.
+                    scheduleInitialRetry(uid: uid)
+                }
             }
         } catch {
             if self.uid == uid, profile == nil {
-                errorMessage = error.userMessage
+                scheduleInitialRetry(uid: uid, error: error.userMessage)
             }
         }
         isLoading = false
         if needsReload, self.uid == uid {
             needsReload = false
             scheduleReload(debounce: false)
+        }
+    }
+
+    /// Mirrors the web behaviour: retry a failed first load or a missing
+    /// profile four times in quick succession, then surface the error. The
+    /// error view and the 60 second fallback can try again afterwards.
+    private func scheduleInitialRetry(uid: String, error: String? = nil) {
+        guard self.uid == uid, profile == nil else { return }
+        initialRetryCount += 1
+        if initialRetryCount >= 4 {
+            errorMessage = error ?? "Dein Profil konnte nicht geladen werden. Bitte melde dich neu an."
+            return
+        }
+        initialRetryTask?.cancel()
+        initialRetryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled else { return }
+            self?.scheduleReload(debounce: false)
         }
     }
 

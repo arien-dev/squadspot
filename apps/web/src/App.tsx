@@ -15,9 +15,9 @@ export default function App() {
 
 function AuthGate() {
   const user = useAuthUser();
-  const [recovering, clearRecovering] = usePasswordRecovery();
+  const recovery = usePasswordRecovery();
 
-  if (recovering) return <ResetPasswordView onDone={clearRecovering} />;
+  if (recovery.recovering) return <ResetPasswordView onDone={recovery.dismiss} />;
 
   if (user === undefined) {
     return (
@@ -28,6 +28,6 @@ function AuthGate() {
       </main>
     );
   }
-  if (!user) return <AuthView />;
+  if (!user) return <AuthView initialError={recovery.linkError} />;
   return <Dashboard key={user.id} uid={user.id} email={user.email ?? null} />;
 }

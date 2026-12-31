@@ -29,7 +29,7 @@ android {
 
         // Supabase project configuration. Provide SUPABASE_URL and SUPABASE_ANON_KEY
         // via Gradle properties or environment variables (CI uses GitHub variables).
-        // Both values are safe to ship in the app: the anon key is protected by RLS.
+        // Both values are safe to ship in the app: the publishable/anon key is protected by RLS.
         val supabaseUrl = providers.gradleProperty("SUPABASE_URL")
             .orElse(providers.environmentVariable("SUPABASE_URL"))
             .orElse("https://YOUR-PROJECT.supabase.co")

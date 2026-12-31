@@ -8,8 +8,8 @@ Das Backend ist ein **Supabase**-Projekt (Free-Tarif): Postgres-Datenbank, Supab
 
 | Daten | Zweck | Speicherort | Sichtbar für |
 |---|---|---|---|
-| UID, E-Mail, Anzeigename, Initialen | Anmeldung, Identität im Squad | `profiles` (Supabase Auth speichert E-Mail und Passwort-Hash) | Eigenes Konto; Mitglieder gemeinsamer Squads sehen Name und Initialen |
-| Sharing-Modus, Timer-Ende, Präzision, aktive Squad-IDs | Steuerung der Sichtbarkeit und Genauigkeit | `profiles` | Eigenes Konto; Mitglieder gemeinsamer Squads sehen das Profil (RLS: nur bei gemeinsamer Squad-ID), die Squad-IDs nur sie selbst und die RPCs |
+| UID, E-Mail, Anzeigename, Initialen | Anmeldung, Identität im Squad | `profiles` (Supabase Auth speichert E-Mail und Passwort-Hash) | Eigenes Konto (inkl. E-Mail); Mitglieder gemeinsamer Squads sehen über `get_squad_members` nur Anzeigename und Initialen, niemals die E-Mail |
+| Sharing-Modus, Timer-Ende, Präzision, aktive Squad-IDs | Steuerung der Sichtbarkeit und Genauigkeit | `profiles` | Eigenes Konto; Mitglieder gemeinsamer Squads sehen über `get_squad_members` Sharing-Modus, Timer-Ende und Präzision; die Squad-IDs (Invite-Codes anderer Squads) sieht nur das eigene Konto und die RPCs |
 | Squad-Name, Owner, Mitgliederliste, Invite-Code | Gruppenverwaltung | `squads` (ID = Invite-Code) | Nur Mitglieder des Squads; Außenstehende sehen keine Squad-Zeilen |
 | Standort (Lat/Lng, Genauigkeit, Geschwindigkeit, Richtung) | Live-Karte und Widget | `locations` | Mitglieder gemeinsamer Squads, nur solange aktiv geteilt wird und `expires_at` nicht abgelaufen ist |
 | Akkustand, Ladezustand | Einordnung der Aktualität | `locations` | Mitglieder gemeinsamer Squads, nur solange aktiv geteilt wird |
@@ -79,6 +79,7 @@ Hinweise:
 - **Ablauf:** Jede Standort-Zeile trägt `expires_at = Schreibzeit + 24 h`. Die RLS-Regel macht sie nach Ablauf sofort unsichtbar; ein optionaler pg_cron-Job löscht sie danach (innerhalb etwa eines Tages). Details: `shared/supabase/SCHEMA.md`.
 - **Inaktivität:** Ohne Standort-Update wird ein Mitglied nach 5 Minuten als „Alt“ dargestellt; der Puls-Ring erlischt nach 2 Minuten.
 - **Verlassen eines Squads:** Der Nutzer verliert sofort den Lesezugriff auf die Mitglieder des Squads; die Mitglieder verlieren den Zugriff auf sein Profil und seinen Standort, sofern keine weitere gemeinsame Squad-ID besteht. Die RPC `leave_squad` entfernt die Squad-ID aus dem Profil und löscht den Standort, wenn kein Squad mehr übrig ist. Bleibt ein Squad übrig, wird der Standort beim nächsten Upload mit der neuen `squad_ids`-Liste geschrieben.
+- **Abmelden (Apps):** Beim Abmelden löschen Android und iOS die eigene `locations`-Zeile (best effort), damit der letzte Standort nicht bis zum Ablauf sichtbar bleibt.
 - **Konto löschen:** Passwortbestätigung (erneuter Login), `delete_my_account`: Squads verlassen (Owner-Übergabe oder Löschung), Standort, Profil und Auth-Konto löschen. Der Vorgang ist nicht umkehrbar.
 
 ## Empfänger und Auftragsverarbeiter
@@ -91,9 +92,9 @@ Hinweise:
 
 ## Sicherheit
 
-- Die SQL-Migration aktiviert Row-Level-Security auf `profiles`, `squads` und `locations`. Fremde Profile, Squads und Standorte sind ohne gemeinsame Squad-ID nicht lesbar; Details und Testfälle: `shared/supabase/migrations/0001_init.sql`, `shared/supabase/tests/run-tests.mjs` (75 Fälle).
+- Die SQL-Migration aktiviert Row-Level-Security auf `profiles`, `squads` und `locations`. `profiles`-Zeilen sind direkt nur für das eigene Konto lesbar (auch Realtime liefert Profiländerungen nur an den Besitzer); Mitglieder gemeinsamer Squads erhalten die öffentlichen Profilfelder über die RPC `get_squad_members()` ohne E-Mail und ohne `active_squad_ids`. Fremde Profile, Squads und Standorte sind ohne gemeinsame Squad-ID nicht lesbar; Details und Testfälle: `shared/supabase/migrations/0001_init.sql`, `shared/supabase/tests/run-tests.mjs` (84 Fälle).
 - Schreibzugriffe auf Squads, Mitgliedschaften und Standorte laufen ausschließlich über `SECURITY DEFINER`-RPCs mit Eingabeprüfung und Transaktionssperren. Clients haben keine direkten `INSERT/UPDATE`-Rechte auf `profiles` (bis auf wenige freigegebene Spalten), `squads` oder `locations`.
-- Der `anon`-Key ist öffentlich (er steckt in Web-App und Apps) und gewährt nur, was die RLS-Regeln erlauben. Der `service_role`-Key wird nirgends in Clients oder im Repository verwendet.
+- Der Publishable-/anon-Key ist öffentlich (er steckt in Web-App und Apps) und gewährt nur, was die RLS-Regeln erlauben. Der `service_role`-Key bzw. `sb_secret_...` wird nirgends in Clients oder im Repository verwendet.
 - Es werden keine Standortkoordinaten in Logs, Analytics oder Hinweis-Texten geschrieben. Squad-IDs/Codes sind als Geheimnis zu behandeln und nicht in Crash-Reports oder Deep-Link-Analytics aufzunehmen.
 - Supabase Auth bietet eigene Rate-Limits für Anmeldung, Registrierung und Passwort-Reset. Für einen öffentlichen Start sollten diese geprüft und bei Bedarf verschärft werden (Authentication → Rate Limits). Der Invite-Code hat 36^6 Kombinationen; der Beitritt ist nur über die RPC `join_squad` möglich, Squads sind nicht auflistbar.
 - Vor öffentlichem Start: Debug-Logs aus Release-Builds entfernen, SQL-Tests erneut laufen lassen, keine echten Zugangsdaten einchecken.

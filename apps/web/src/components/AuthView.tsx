@@ -7,13 +7,13 @@ import { ErrorBanner, InfoBanner, Spinner } from './Feedback';
 
 type AuthMode = 'login' | 'register';
 
-export function AuthView() {
+export function AuthView({ initialError }: { initialError?: string | null }) {
   const [mode, setMode] = useState<AuthMode>('login');
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(() => takeAuthError());
+  const [error, setError] = useState<string | null>(() => takeAuthError() ?? initialError ?? null);
   const [info, setInfo] = useState<string | null>(null);
   const mountedRef = useRef(false);
 
@@ -23,6 +23,12 @@ export function AuthView() {
       mountedRef.current = false;
     };
   }, []);
+
+  // Surface an expired/invalid reset link even when the URL changed without a
+  // full reload (hash-only navigation).
+  useEffect(() => {
+    if (initialError) setError(initialError);
+  }, [initialError]);
 
   function switchMode(next: AuthMode) {
     if (loading || next === mode) return;

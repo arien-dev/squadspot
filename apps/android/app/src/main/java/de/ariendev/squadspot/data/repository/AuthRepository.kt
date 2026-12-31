@@ -11,6 +11,7 @@ import javax.inject.Singleton
 class AuthRepository @Inject constructor(
     private val auth: AuthDataSource,
     private val squadRepository: SquadRepository,
+    private val locationRepository: LocationRepository,
     private val localPreferences: LocalPreferences,
     private val widgetRefresher: WidgetRefresher,
 ) {
@@ -47,6 +48,8 @@ class AuthRepository @Inject constructor(
     }
 
     suspend fun signOut() {
+        // Best effort: hide the last location from squad-mates right away.
+        runCatching { locationRepository.deleteOwnLocation() }
         auth.signOut()
         runCatching { widgetRefresher.refresh() }
     }

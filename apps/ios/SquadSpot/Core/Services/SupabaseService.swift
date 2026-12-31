@@ -1,7 +1,7 @@
 import Foundation
 import Supabase
 
-/// Everything the directory loader needs, loaded with four PostgREST queries.
+/// Everything the directory loader needs, loaded with four PostgREST requests.
 struct DirectoryData {
     let profile: UserProfile?
     let squads: [Squad]
@@ -45,7 +45,7 @@ final class SupabaseService {
 
     func fetchMembers(squad: Squad) async -> [MemberSnapshot] {
         guard !squad.memberUids.isEmpty else { return [] }
-        let userRows: [ProfileRow] = (try? await fetchProfileRows(ids: squad.memberUids)) ?? []
+        let userRows: [ProfileRow] = (try? await fetchSquadMemberRows()) ?? []
         let locationRows: [LocationRow] = (try? await fetchLocationRows(uids: squad.memberUids)) ?? []
 
         var users: [String: UserProfile] = [:]
@@ -90,10 +90,14 @@ final class SupabaseService {
         var locations: [String: LocationFix] = [:]
 
         if !memberUids.isEmpty {
-            let profileRows: [ProfileRow] = try await fetchProfileRows(ids: memberUids)
+            let profileRows: [ProfileRow] = try await fetchSquadMemberRows()
             for row in profileRows {
                 let user = Self.mapUser(row)
-                users[user.uid] = user
+                // The RPC omits email and active_squad_ids; keep the complete
+                // own profile that was loaded directly above.
+                if user.uid != profile.uid {
+                    users[user.uid] = user
+                }
             }
             let locationRows: [LocationRow] = try await fetchLocationRows(uids: memberUids)
             for row in locationRows {
@@ -110,11 +114,11 @@ final class SupabaseService {
         )
     }
 
-    private func fetchProfileRows(ids: [String]) async throws -> [ProfileRow] {
+    /// Profiles are readable only by their owner. Squad-mates (public fields
+    /// only, never email or active_squad_ids) come from this RPC.
+    private func fetchSquadMemberRows() async throws -> [ProfileRow] {
         try await client
-            .from("profiles")
-            .select()
-            .in("id", values: ids)
+            .rpc("get_squad_members")
             .execute()
             .value
     }

@@ -69,6 +69,30 @@ class SupabaseMappersTest {
     }
 
     @Test
+    fun profileRow_fromSquadMembersRpc_hasNoEmailOrSquadIds() {
+        val profile = json.decodeFromString<ProfileRow>(
+            """
+            {
+              "id": "22222222-2222-4222-8222-222222222222",
+              "display_name": "Ben Berg",
+              "initials": "BB",
+              "sharing_mode": "paused",
+              "sharing_precision": "precise",
+              "sharing_paused_until": null,
+              "created_at": "2026-12-30T10:00:00+00:00",
+              "updated_at": "2026-12-31T12:00:00+00:00"
+            }
+            """.trimIndent(),
+        ).toUserProfile()
+
+        assertEquals("Ben Berg", profile.displayName)
+        assertEquals("", profile.email)
+        assertTrue(profile.activeSquadIds.isEmpty())
+        assertEquals(SharingMode.PAUSED, profile.sharingMode)
+        assertNull(profile.sharingPausedUntil)
+    }
+
+    @Test
     fun squadRow_usesCodeAsSquadIdAndInviteCode() {
         val squad = json.decodeFromString<SquadRow>(
             """

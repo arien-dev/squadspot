@@ -34,9 +34,10 @@ function rowsOf(value: unknown): Row[] {
 
 /**
  * Real-time data source for the signed-in user. Loads own profile, squads,
- * member profiles and visible locations (row level security filters rows the
- * user may not see) and reloads when Supabase Realtime reports a change.
- * Mirrors SquadDirectory (iOS) and SquadRepository (Android).
+ * member profiles (via get_squad_members) and visible locations (row level
+ * security filters rows the user may not see) and reloads when Supabase
+ * Realtime reports a change. Mirrors SquadDirectory (iOS) and
+ * SquadRepository (Android).
  */
 export function useSquadDirectory(uid: string): SquadDirectoryState {
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -136,17 +137,22 @@ export function useSquadDirectory(uid: string): SquadDirectoryState {
           new Set([uid, ...squads.flatMap((squad) => squad.memberUids)]),
         ).sort();
 
-        const [profilesResult, locationsResult] = await Promise.all([
-          supabase.from('profiles').select('*').in('id', memberUids),
+        // Profiles are readable only by their owner; squad-mates (public fields
+        // only, never email or active_squad_ids) come from this RPC.
+        const [membersResult, locationsResult] = await Promise.all([
+          supabase.rpc('get_squad_members'),
           supabase.from('locations').select('*').in('uid', memberUids),
         ]);
-        if (profilesResult.error) throw profilesResult.error;
+        if (membersResult.error) throw membersResult.error;
         if (locationsResult.error) throw locationsResult.error;
         if (cancelled) return;
 
         const nextUsers: Record<string, UserProfile | undefined> = { [uid]: ownProfile };
-        for (const row of rowsOf(profilesResult.data)) {
+        for (const row of rowsOf(membersResult.data)) {
           const memberUid = String(row.id);
+          // Keep the own profile from the direct select (it has email and
+          // active_squad_ids; the RPC row does not).
+          if (memberUid === uid) continue;
           nextUsers[memberUid] = mapUser(memberUid, row);
         }
 

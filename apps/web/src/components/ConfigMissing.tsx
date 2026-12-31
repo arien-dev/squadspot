@@ -29,13 +29,15 @@ export function ConfigMissing() {
               und wähle dein Projekt (oder lege ein kostenloses Projekt an).
             </li>
             <li>
-              Gehe zu <strong>Project Settings → API</strong> und kopiere die{' '}
-              <strong>Project URL</strong> und den <strong>anon public key</strong>.
+              Gehe zu <strong>Project Settings → API Keys</strong> und kopiere den{' '}
+              <strong>Publishable key</strong> (beginnt mit <code>sb_publishable_…</code>). Die{' '}
+              <strong>Project URL</strong> steht unter <strong>Project Settings → Data API</strong>{' '}
+              (in älteren Dashboards heißen beide Bereiche zusammen <strong>API</strong>).
             </li>
             <li>
               Lege <code>apps/web/.env.local</code> an (Vorlage: <code>.env.example</code>) und
               trage beide Werte ein:
-              <pre className="code-block">{`VITE_SUPABASE_URL=https://dein-projekt.supabase.co\nVITE_SUPABASE_ANON_KEY=dein_anon_key`}</pre>
+              <pre className="code-block">{`VITE_SUPABASE_URL=https://dein-projekt.supabase.co\nVITE_SUPABASE_ANON_KEY=dein_publishable_key`}</pre>
             </li>
             <li>
               Starte die App neu (<code>npm run dev</code>) oder baue sie (<code>npm run build</code>

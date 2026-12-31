@@ -9,13 +9,13 @@ Diese Checkliste führt von einem frischen Supabase-Projekt zu einer veröffentl
 - [ ] Optional pg_cron unter **Database → Extensions** aktivieren und die Migration erneut ausführen (Aufräumjob für abgelaufene Standorte).
 - [ ] **Authentication → Sign In / Providers → Email:** Anbieter aktiv, **Confirm email aus**.
 - [ ] **Authentication → URL Configuration:** Site URL = Web-App-URL (`https://<user>.github.io/squadspot/`), Redirect URLs = `https://<user>.github.io/squadspot/**` und ggf. `http://localhost:3000/**`.
-- [ ] Auth-Rate-Limits und ggf. SMTP (Authentication → SMTP Settings) prüfen; der Test-Mailversand ist stark begrenzt.
-- [ ] GitHub-Variablen `SUPABASE_URL`, `SUPABASE_ANON_KEY` (und für Android `MAPS_API_KEY`) unter **Settings → Secrets and variables → Actions → Variables** anlegen. Keinen `service_role`-Key hinterlegen.
+- [ ] Auth-Rate-Limits prüfen und unter **Authentication → SMTP Settings** eigenen SMTP-Versand eintragen (z. B. Brevo/Resend); der eingebaute Test-Mailversand liefert nur an Team-Adressen des eigenen Supabase-Projekts, nicht an Freunde.
+- [ ] GitHub-Variablen `SUPABASE_URL`, `SUPABASE_ANON_KEY` (Publishable key `sb_publishable_...` oder Legacy `anon public`; für Android zusätzlich `MAPS_API_KEY`) unter **Settings → Secrets and variables → Actions → Variables** anlegen. Keinen `service_role`-Key und keinen `sb_secret_...`-Key hinterlegen.
 - [ ] **Settings → Pages → Source: GitHub Actions**; **Actions → Web CI → Run workflow** (main) → Web-App unter `https://<user>.github.io/squadspot/` erreichbar.
 - [ ] **Actions → Supabase Keep-Alive → Run workflow** → `HTTP 200`; täglicher Ping verhindert das Pausieren nach 7 Tagen Inaktivität.
-- [ ] SQL-Tests lokal/CI grün: `cd shared/supabase/tests && npm ci && npm test` (75 Fälle).
+- [ ] SQL-Tests lokal/CI grün: `cd shared/supabase/tests && npm ci && npm test` (84 Fälle).
 - [ ] **[manuell]** Backups: Im Free-Tarif nicht enthalten. Vor einem öffentlichen Start entscheiden, ob ein kostenpflichtiger Tarif mit Backups nötig ist; andernfalls Export über **Database → Backups** (nur bei bezahlten Tarifen) bzw. regelmäßiger `pg_dump` einplanen.
-- [ ] Keine echten Zugangsdaten im Repository oder in der Web-App; der `anon`-Key ist öffentlich, der `service_role`-Key bleibt geheim.
+- [ ] Keine echten Zugangsdaten im Repository oder in der Web-App; der Publishable-/anon-Key ist öffentlich, der `service_role`-Key bzw. `sb_secret_...` bleibt geheim.
 
 ## 2. Hinweise (lokal, kein Fern-Push)
 
@@ -30,7 +30,7 @@ Diese Checkliste führt von einem frischen Supabase-Projekt zu einer veröffentl
 - [ ] Version in `apps/android/app/build.gradle.kts` erhöhen (`versionCode`, `versionName`).
 - [ ] **[manuell]** Upload-Key/Keystore erzeugen, `signingConfigs` lokal in Gradle ergänzen oder über Umgebungsvariablen/CI-Secrets einspeisen; Keystore nie einchecken. Play App Signing aktivieren.
 - [ ] Maps-API-Key für Release-SHA-1 in der Google Cloud Console freigeben und `MAPS_API_KEY` beim Release-Build setzen.
-- [ ] `./gradlew testDebugUnitTest` (19 Tests) grün.
+- [ ] `./gradlew testDebugUnitTest` (20 Tests) grün.
 - [ ] `./gradlew assembleDebug` grün; `./gradlew bundleRelease` mit eigenem Signing erzeugen und mit `bundletool`/`apksigner` prüfen.
 - [ ] App-Icon prüfen: adaptives Icon (`mipmap-anydpi-v26`), monochrome Variante für Themed Icons (`mipmap-anydpi-v33`), Legacy-PNGs (`mipmap-*dpi`) und Play-Icon `apps/android/play/icon-512.png`; Manifest nutzt `@mipmap/ic_launcher` und `@mipmap/ic_launcher_round`.
 - [ ] ProGuard/R8: Release-Build auf Serialisierungs-/Glance-/Supabase-Fehler testen (Mapping-Datei archivieren); Keep-Regeln in `proguard-rules.pro` prüfen.
@@ -44,7 +44,7 @@ Diese Checkliste führt von einem frischen Supabase-Projekt zu einer veröffentl
 - [ ] Version in `apps/ios/project.yml` erhöhen (`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION`), danach `xcodegen generate`.
 - [ ] **[manuell]** Im Apple Developer Portal App ID `de.ariendev.squadspot` und `de.ariendev.squadspot.widget` anlegen; App Group `group.de.ariendev.squadspot` für beide aktivieren. (Push-Capability wird nicht mehr benötigt.)
 - [ ] Distribution-Profile/Team in Xcode wählen.
-- [ ] `apps/ios/SquadSpot/Core/Config/SupabaseConfig.swift`: echte Project URL und anon key eintragen (nicht einchecken; die CI injiziert die Werte aus den Repository-Variablen).
+- [ ] `apps/ios/SquadSpot/Core/Config/SupabaseConfig.swift`: echte Project URL und Publishable key (oder Legacy anon key) eintragen (nicht einchecken; die CI injiziert die Werte aus den Repository-Variablen).
 - [ ] App-Icon prüfen: `SquadSpot/Assets.xcassets/AppIcon.appiconset` enthält alle iPhone-Größen und das 1024-px-Icon (ohne Transparenz); `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon` in `project.yml`; im Simulator/Home-Bildschirm kontrollieren. Startfarbe `LaunchBackground` prüfen.
 - [ ] Build und Tests in Xcode auf Simulator und Gerät; CI-Workflow `ios-ci.yml` grün (Build ohne Signing auf `macos-latest`, Xcode ≥ 16.3 wegen supabase-swift 2.56.0).
 - [ ] Info.plist-Keys prüfen: `NSLocationWhenInUseUsageDescription`, `NSLocationAlwaysAndWhenInUseUsageDescription`, `UIBackgroundModes` (`location`), URL-Scheme `squadspot`. Keine Firebase-/APNs-Einträge mehr.
@@ -67,7 +67,7 @@ Diese Checkliste führt von einem frischen Supabase-Projekt zu einer veröffentl
 ### Funktionale Fälle (mit mindestens zwei Konten und zwei Geräten)
 
 - [ ] Registrierung, Anmeldung, Abmeldung, Passwort-Reset; deutsche Fehlermeldungen bei falschen Zugangsdaten/Offline.
-- [ ] Passwort-Reset: E-Mail-Link öffnet die Web-App mit „Neues Passwort“, Speichern funktioniert, Anmeldung mit dem neuen Passwort klappt.
+- [ ] Passwort-Reset: E-Mail-Link öffnet die Web-App mit „Neues Passwort“, Speichern funktioniert, Anmeldung mit dem neuen Passwort klappt. Abgelaufener/ungültiger Link zeigt „Der Link ist ungültig oder abgelaufen …“ (eigener SMTP-Versand bzw. Team-Adresse vorausgesetzt).
 - [ ] Squad erstellen → Code erscheint (6 Zeichen, uppercase) → zweites Konto tritt bei → beide sehen einander.
 - [ ] Falscher/kleingeschriebener Code, eigener Code erneut, doppelter Beitritt, 31. Squad, 51. Mitglied: saubere Fehlermeldung.
 - [ ] Squad verlassen als Mitglied (andere sehen die Person nicht mehr); als Owner mit verbleibendem Mitglied (Owner wechselt, Text stimmt); als letztes Mitglied (Squad wird gelöscht).
@@ -94,11 +94,12 @@ Diese Checkliste führt von einem frischen Supabase-Projekt zu einer veröffentl
 
 ### Sicherheit (Datenbank & RLS)
 
-- [ ] SQL-Tests (`cd shared/supabase/tests && npm test`) grün: 75 Fälle; CI-Workflow `supabase-ci.yml` grün.
+- [ ] SQL-Tests (`cd shared/supabase/tests && npm test`) grün: 84 Fälle; CI-Workflow `supabase-ci.yml` grün.
 - [ ] Web-Unit-Tests (`cd apps/web && npm test`) grün: 16 Fälle; `npm run build` ohne Fehler; `dist` enthält keine Secrets.
-- [ ] Mit zwei echten Konten ohne gemeinsamen Squad prüfen: fremdes Profil nicht lesbar, Squad-Tabelle liefert keine Zeilen, fremde Standorte nicht lesbar (z. B. per Browser-Konsole mit dem anon key und dem JWT eines Kontos).
+- [ ] Mit zwei echten Konten ohne gemeinsamen Squad prüfen: fremdes Profil nicht lesbar, Squad-Tabelle liefert keine Zeilen, fremde Standorte nicht lesbar (z. B. per Browser-Konsole mit dem Publishable-/anon-Key und dem JWT eines Kontos).
+- [ ] Mit zwei Konten in einem gemeinsamen Squad prüfen: direkter `profiles`-Select liefert nur die eigene Zeile; `get_squad_members` liefert keine E-Mail und keine `active_squad_ids`; ein Mitglied kann dem anderen nicht in dessen andere Squads folgen, ohne den Code zu kennen.
 - [ ] Direkte Schreibversuche als `authenticated` (Profil-Spalten `email`/`active_squad_ids`, Squad-Insert, Standort-Insert) werden abgelehnt.
-- [ ] Der `anon`-Key allein liefert keine Daten (nur `[]`), RPCs sind ohne Anmeldung gesperrt.
+- [ ] Der Publishable-/anon-Key allein liefert keine Daten (nur `[]`), RPCs sind ohne Anmeldung gesperrt.
 - [ ] SQL-Migration erneut ausführen: keine Fehler, Daten bleiben erhalten.
 - [ ] Realtime mit zwei Konten prüfen: Standort-Update erscheint innerhalb weniger Sekunden; pausiertes Mitglied verschwindet; ohne gemeinsamen Squad kommen keine Ereignisse an.
 

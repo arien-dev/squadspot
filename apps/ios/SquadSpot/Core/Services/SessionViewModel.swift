@@ -20,6 +20,7 @@ final class SessionViewModel {
     @ObservationIgnored private let widgetRefresher: WidgetRefresher
     @ObservationIgnored private var authTask: Task<Void, Never>?
     @ObservationIgnored private var currentUid: String?
+    @ObservationIgnored private var hasReceivedAuthEvent = false
 
     init(container: AppContainer) {
         self.authService = container.authService
@@ -37,7 +38,11 @@ final class SessionViewModel {
     }
 
     private func handleAuthChange(_ uid: String?) {
-        if currentUid == uid { return }
+        // supabase-swift always emits an initial session event. A signed-out
+        // cold start delivers uid == nil, which must still leave .loading and
+        // switch to .signedOut instead of being treated as "unchanged".
+        if hasReceivedAuthEvent && currentUid == uid { return }
+        hasReceivedAuthEvent = true
         currentUid = uid
 
         if let uid {

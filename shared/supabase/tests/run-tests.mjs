@@ -164,11 +164,13 @@ const grants = await one(`
     has_function_privilege('anon', 'public.create_squad(text)', 'EXECUTE') as anon_create,
     has_function_privilege('anon', 'public.publish_location(double precision,double precision,double precision,double precision,double precision,double precision,boolean)', 'EXECUTE') as anon_publish,
     has_function_privilege('authenticated', 'public.create_squad(text)', 'EXECUTE') as auth_create,
-    has_function_privilege('authenticated', 'public.leave_squad_internal(uuid,text)', 'EXECUTE') as auth_internal_leave
+    has_function_privilege('authenticated', 'public.leave_squad_internal(uuid,text)', 'EXECUTE') as auth_internal_leave,
+    has_function_privilege('authenticated', 'public.get_squad_members()', 'EXECUTE') as auth_members,
+    has_function_privilege('anon', 'public.get_squad_members()', 'EXECUTE') as anon_members
 `);
 equal('grants: no direct profile/squad/location writes', [grants.profile_insert, grants.squad_insert, grants.squad_update, grants.squad_delete, grants.location_insert, grants.location_update], [false, false, false, false, false, false]);
 equal('grants: protected profile columns', [grants.profile_email_update, grants.profile_squads_update, grants.profile_mode_update], [false, false, true]);
-equal('grants: RPC execute only for signed-in users', [grants.anon_create, grants.anon_publish, grants.auth_create, grants.auth_internal_leave], [false, false, true, false]);
+equal('grants: RPC execute only for signed-in users', [grants.anon_create, grants.anon_publish, grants.auth_create, grants.auth_internal_leave, grants.auth_members, grants.anon_members], [false, false, true, false, true, false]);
 
 // ---------------------------------------------------------------------------
 // 3. RLS on profiles before any squad exists
@@ -201,11 +203,31 @@ await expectError('join_squad: invalid code', () => asUser(U.carla, () => q(`sel
 equal('squads: outsider cannot read any squad row', (await asUser(U.carla, () => q('select * from public.squads'))).length, 0);
 
 const visibleToBen = await asUser(U.ben, () => q('select id from public.profiles order by id'));
-equal('profiles: members see each other only', visibleToBen.map((row) => row.id).sort(), [U.anna, U.ben].sort());
+equal('profiles: direct select returns only the own row', visibleToBen.map((row) => row.id), [U.ben]);
 const visibleToCarla = await asUser(U.carla, () => q('select id from public.profiles'));
 equal('profiles: outsider sees only self', visibleToCarla.map((row) => row.id), [U.carla]);
 const visibleSquadsToCarla = await asUser(U.carla, () => q('select id from public.squads'));
 equal('squads: outsider sees none', visibleSquadsToCarla.length, 0);
+
+// Member profiles come from get_squad_members(): public fields only, never
+// email or the invite codes in active_squad_ids.
+const membersSeenByBen = await asUser(U.ben, () => q('select * from public.get_squad_members() order by id'));
+equal('get_squad_members: returns caller and squad-mates', membersSeenByBen.map((row) => row.id).sort(), [U.anna, U.ben].sort());
+const annaAsSeenByBen = membersSeenByBen.find((row) => row.id === U.anna);
+equal('get_squad_members: public fields for a squad-mate', [annaAsSeenByBen.display_name, annaAsSeenByBen.sharing_mode, annaAsSeenByBen.sharing_precision], ['Anna Adler', 'live', 'precise']);
+check('get_squad_members: no email or active_squad_ids columns', !('email' in annaAsSeenByBen) && !('active_squad_ids' in annaAsSeenByBen), Object.keys(annaAsSeenByBen).join(','));
+equal('get_squad_members: outsider gets only self', (await asUser(U.carla, () => q('select id from public.get_squad_members()'))).map((row) => row.id), [U.carla]);
+await expectError('get_squad_members: anon denied', () => asAnon(() => q('select * from public.get_squad_members()')), 'permission denied');
+
+// Regression: a squad-mate must not learn the invite code of another squad.
+const privateSquad = await asUser(U.anna, () => one(`select * from public.create_squad('Nur Anna')`));
+equal('profiles: own row still lists all squads', (await asUser(U.anna, () => one('select active_squad_ids from public.profiles where id = $1', [U.anna]))).active_squad_ids, [squad.id, privateSquad.id]);
+const foreignSecret = await asUser(U.ben, () => q('select email, active_squad_ids from public.profiles where id = $1', [U.anna]));
+equal('profiles: squad-mate cannot read email or squad IDs directly', foreignSecret.length, 0);
+const annaMemberRow = (await asUser(U.ben, () => q('select * from public.get_squad_members()'))).find((row) => row.id === U.anna);
+check('get_squad_members: does not leak the private squad code', !JSON.stringify(annaMemberRow).includes(privateSquad.id));
+await asUser(U.anna, () => q('select public.leave_squad($1)', [privateSquad.id]));
+equal('profiles: private squad removed after leaving', (await one('select active_squad_ids from public.profiles where id = $1', [U.anna])).active_squad_ids, [squad.id]);
 
 await expectError('direct squad insert denied', () => asUser(U.carla, () => q(`insert into public.squads (id, name, owner_uid, member_uids) values ('ABCDEF', 'X', '${U.carla}', array['${U.carla}']::uuid[])`)), 'permission denied');
 await expectError('protected profile column update denied', () => asUser(U.carla, () => q(`update public.profiles set active_squad_ids = array['ZZZZZZ'] where id = '${U.carla}'`)), 'permission denied');

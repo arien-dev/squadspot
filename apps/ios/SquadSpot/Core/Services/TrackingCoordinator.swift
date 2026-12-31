@@ -249,13 +249,24 @@ final class TrackingCoordinator {
             : 0
         let charging = UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full
 
+        // Clamp to the ranges accepted by publish_location (same as Android),
+        // so poor GPS accuracy or unusual speeds never fail the upload.
+        let rawAccuracy = location.horizontalAccuracy
+        let accuracy = rawAccuracy.isFinite ? min(max(rawAccuracy, 0), 10_000) : 0
+        let rawSpeed = location.speed
+        let speed: Double? = rawSpeed.isFinite && rawSpeed >= 0 ? min(rawSpeed, 150) : nil
+        let rawCourse = location.course
+        let heading: Double? = rawCourse.isFinite && rawCourse >= 0
+            ? rawCourse.truncatingRemainder(dividingBy: 360)
+            : nil
+
         return LocationFix(
             uid: profile.uid,
             lat: lat,
             lng: lng,
-            accuracyMeters: max(location.horizontalAccuracy, 0),
-            speedMps: location.speed >= 0 ? location.speed : nil,
-            heading: location.course >= 0 ? location.course : nil,
+            accuracyMeters: accuracy,
+            speedMps: speed,
+            heading: heading,
             batteryLevel: min(100, max(0, batteryLevel)),
             isCharging: charging,
             precision: profile.sharingPrecision,
