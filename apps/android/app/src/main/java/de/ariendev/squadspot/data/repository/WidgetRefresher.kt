@@ -31,6 +31,9 @@ class WidgetRefresher @Inject constructor(
     }
 
     private suspend fun buildSnapshot(): WidgetSquadSnapshot {
+        // WorkManager may start a fresh process; wait for the stored Supabase
+        // session to be restored before reading the uid.
+        auth.awaitReady()
         val uid = auth.currentUid ?: return emptySnapshot("Nicht angemeldet")
         val profile = squadRepository.fetchProfile(uid) ?: return emptySnapshot("Profil nicht verfügbar")
         val squads = profile.activeSquadIds.mapNotNull { squadId ->

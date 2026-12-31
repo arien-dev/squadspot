@@ -4,12 +4,12 @@ import WidgetKit
 /// Builds the snapshot for the selected squad, writes it into the App Group
 /// and reloads WidgetKit timelines. Called after profile/squad/location changes.
 final class WidgetRefresher {
-    private let firestore: FirestoreService
+    private let supabase: SupabaseService
     private let auth: AuthService
     private let sharedStore: SharedStore
 
-    init(firestore: FirestoreService, auth: AuthService, sharedStore: SharedStore) {
-        self.firestore = firestore
+    init(supabase: SupabaseService, auth: AuthService, sharedStore: SharedStore) {
+        self.supabase = supabase
         self.auth = auth
         self.sharedStore = sharedStore
     }
@@ -25,13 +25,13 @@ final class WidgetRefresher {
             return .empty(squadName: "Nicht angemeldet")
         }
         do {
-            guard let profile = try await firestore.fetchUser(uid: uid) else {
+            guard let profile = try await supabase.fetchUser(uid: uid) else {
                 return .empty(squadName: "Profil nicht verfügbar")
             }
 
             var squads: [Squad] = []
             for squadId in profile.activeSquadIds {
-                if let squad = try? await firestore.fetchSquad(squadId: squadId) {
+                if let squad = try? await supabase.fetchSquad(squadId: squadId) {
                     squads.append(squad)
                 }
             }
@@ -39,7 +39,7 @@ final class WidgetRefresher {
                 return .empty(squadName: "Noch kein Squad")
             }
 
-            let members = await firestore.fetchMembers(squad: squad)
+            let members = await supabase.fetchMembers(squad: squad)
             let selfLocation = members.first(where: { $0.user.uid == uid })?.location
             let now = Date()
 

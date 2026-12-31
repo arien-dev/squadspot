@@ -1,17 +1,17 @@
 import CoreLocation
-import FirebaseFirestore
 import Foundation
 import Observation
 import UIKit
 
 /// Connects the signed-in profile with the location pipeline. While sharing is
-/// paused or the user has no squads, all location updates stop and the
-/// location document is removed. Timed pauses resume automatically.
+/// paused or the user has no squads, all location updates stop and the own
+/// location row is removed. Timed pauses resume automatically.
 @MainActor
 @Observable
 final class TrackingCoordinator {
     private let locationManager: LocationManager
-    private let firestore: FirestoreService
+    private let directory: SquadDirectory
+    private let supabase: SupabaseService
     private let auth: AuthService
     private let sharedStore: SharedStore
     private let widgetRefresher: WidgetRefresher
@@ -21,7 +21,7 @@ final class TrackingCoordinator {
 
     @ObservationIgnored private var uid: String?
     @ObservationIgnored private var profile: UserProfile?
-    @ObservationIgnored private var profileListener: ListenerRegistration?
+    @ObservationIgnored private var observeTask: Task<Void, Never>?
     @ObservationIgnored private var timerTask: Task<Void, Never>?
     @ObservationIgnored private var clearedDocumentKey: String?
     @ObservationIgnored private var isPublishing = false
@@ -29,13 +29,15 @@ final class TrackingCoordinator {
 
     init(
         locationManager: LocationManager,
-        firestore: FirestoreService,
+        directory: SquadDirectory,
+        supabase: SupabaseService,
         auth: AuthService,
         sharedStore: SharedStore,
         widgetRefresher: WidgetRefresher
     ) {
         self.locationManager = locationManager
-        self.firestore = firestore
+        self.directory = directory
+        self.supabase = supabase
         self.auth = auth
         self.sharedStore = sharedStore
         self.widgetRefresher = widgetRefresher
@@ -55,16 +57,24 @@ final class TrackingCoordinator {
     func activate(uid: String) {
         deactivate()
         self.uid = uid
-        profileListener = firestore.observeUser(uid: uid) { [weak self] result in
-            Task { @MainActor [weak self] in
-                self?.handleProfile(result)
+        if let current = directory.profile {
+            profile = current
+            apply(current)
+        }
+        // The directory receives profile changes via Supabase Realtime (with a
+        // 60 second fallback). Mirror them into the tracking pipeline.
+        observeTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard !Task.isCancelled else { return }
+                self?.syncProfileFromDirectory()
             }
         }
     }
 
     func deactivate() {
-        profileListener?.remove()
-        profileListener = nil
+        observeTask?.cancel()
+        observeTask = nil
         timerTask?.cancel()
         timerTask = nil
         locationManager.stopUpdates()
@@ -75,18 +85,15 @@ final class TrackingCoordinator {
         lastUploadAt = nil
     }
 
-    // MARK: - Profile handling
-
-    private func handleProfile(_ result: Result<UserProfile?, Error>) {
-        switch result {
-        case .failure(let error):
-            lastErrorMessage = error.userMessage
-        case .success(let profile):
-            guard let profile else { return }
-            self.profile = profile
-            apply(profile)
+    private func syncProfileFromDirectory() {
+        guard uid != nil, let latest = directory.profile else { return }
+        if latest != profile {
+            profile = latest
+            apply(latest)
         }
     }
+
+    // MARK: - Profile handling
 
     private func apply(_ profile: UserProfile) {
         let now = Date()
@@ -105,7 +112,7 @@ final class TrackingCoordinator {
                 let uid = profile.uid
                 Task { [weak self] in
                     guard let self else { return }
-                    try? await self.firestore.deleteLocation(uid: uid)
+                    try? await self.supabase.deleteLocation(uid: uid)
                     await self.widgetRefresher.refresh()
                 }
             }
@@ -158,8 +165,19 @@ final class TrackingCoordinator {
     }
 
     func permissionsChanged() {
-        guard let profile else { return }
-        apply(profile)
+        Task { [weak self] in
+            await self?.refreshProfileAndApply()
+        }
+    }
+
+    private func refreshProfileAndApply() async {
+        guard let uid else { return }
+        if let latest = try? await supabase.fetchUser(uid: uid) {
+            profile = latest
+            apply(latest)
+        } else if let profile {
+            apply(profile)
+        }
     }
 
     // MARK: - Publishing
@@ -174,26 +192,28 @@ final class TrackingCoordinator {
 
         let fix = makeFix(location: location, profile: profile)
         do {
-            try await firestore.publishLocation(uid: uid, fix: fix)
-            lastUploadAt = Date()
-            lastErrorMessage = nil
-            await refreshWidgetIfNeeded()
+            let published = try await supabase.publishLocation(uid: uid, fix: fix)
+            if published {
+                lastUploadAt = Date()
+                lastErrorMessage = nil
+                await refreshWidgetIfNeeded()
+            }
         } catch {
             lastErrorMessage = error.userMessage
         }
     }
 
     /// Re-publishes after profile or squad changes. A fix older than two
-    /// minutes is never uploaded as fresh; the old document is removed instead
-    /// and the next real fix arrives from LocationManager.
+    /// minutes is never uploaded as fresh; the old row is removed instead and
+    /// the next real fix arrives from LocationManager.
     private func refreshPublication(allowStaleLastKnown: Bool = false) async {
         guard let uid else { return }
-        guard let latest = try? await firestore.fetchUser(uid: uid) else { return }
+        guard let latest = try? await supabase.fetchUser(uid: uid) else { return }
         profile = latest
 
         let now = Date()
         if latest.isPaused(at: now) || latest.activeSquadIds.isEmpty {
-            try? await firestore.deleteLocation(uid: uid)
+            try? await supabase.deleteLocation(uid: uid)
             await widgetRefresher.refresh()
             return
         }
@@ -203,7 +223,7 @@ final class TrackingCoordinator {
            allowStaleLastKnown || locationManager.hasRecentFix {
             await handle(location: location)
         } else if !allowStaleLastKnown {
-            try? await firestore.deleteLocation(uid: uid)
+            try? await supabase.deleteLocation(uid: uid)
             await widgetRefresher.refresh()
         }
     }

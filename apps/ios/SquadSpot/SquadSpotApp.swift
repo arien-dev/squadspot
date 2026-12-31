@@ -1,4 +1,3 @@
-import FirebaseCore
 import SwiftUI
 import UIKit
 
@@ -10,20 +9,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         PushNotificationManager.shared.configure()
         return true
     }
-
-    func application(
-        _ application: UIApplication,
-        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
-    ) {
-        PushNotificationManager.shared.didRegisterForRemoteNotifications(deviceToken: deviceToken)
-    }
-
-    func application(
-        _ application: UIApplication,
-        didFailToRegisterForRemoteNotificationsWithError error: Error
-    ) {
-        PushNotificationManager.shared.didFailToRegisterForRemoteNotifications(error: error)
-    }
 }
 
 @main
@@ -32,7 +17,6 @@ struct SquadSpotApp: App {
     @State private var container: AppContainer
 
     init() {
-        FirebaseApp.configure()
         let container = AppContainer()
         _container = State(initialValue: container)
     }

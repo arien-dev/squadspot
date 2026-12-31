@@ -1,32 +1,27 @@
-import type { FirebaseOptions } from 'firebase/app';
-
-/** Default Firebase project for SquadSpot. Override with VITE_FIREBASE_PROJECT_ID. */
-export const DEFAULT_PROJECT_ID = 'squadspot-67';
-
 function read(value: string | undefined): string {
   return (value ?? '').trim();
 }
 
 function isPlaceholder(value: string): boolean {
-  return value.length === 0 || value.startsWith('REPLACE_');
+  return (
+    value.length === 0 ||
+    value.startsWith('REPLACE_') ||
+    value.startsWith('YOUR_') ||
+    value.includes('YOUR-PROJECT')
+  );
 }
 
 const env = import.meta.env;
-const projectId = read(env.VITE_FIREBASE_PROJECT_ID) || DEFAULT_PROJECT_ID;
-const apiKey = read(env.VITE_FIREBASE_API_KEY);
-const appId = read(env.VITE_FIREBASE_APP_ID);
-const authDomain = read(env.VITE_FIREBASE_AUTH_DOMAIN) || `${projectId}.firebaseapp.com`;
-const messagingSenderId = read(env.VITE_FIREBASE_MESSAGING_SENDER_ID);
-const storageBucket = read(env.VITE_FIREBASE_STORAGE_BUCKET);
+const rawUrl = read(env.VITE_SUPABASE_URL);
+const rawKey = read(env.VITE_SUPABASE_ANON_KEY);
 
-export const firebaseConfig: FirebaseOptions = {
-  apiKey: isPlaceholder(apiKey) ? 'REPLACE_WITH_WEB_API_KEY' : apiKey,
-  authDomain,
-  projectId,
-  appId: isPlaceholder(appId) ? 'REPLACE_WITH_WEB_APP_ID' : appId,
-  ...(messagingSenderId ? { messagingSenderId } : {}),
-  ...(storageBucket ? { storageBucket } : {}),
-};
+/** Supabase project URL. Placeholder keeps createClient valid without config. */
+export const supabaseUrl = isPlaceholder(rawUrl)
+  ? 'https://YOUR-PROJECT.supabase.co'
+  : rawUrl.replace(/\/+$/, '');
 
-/** True when apiKey and appId are present and not placeholders. */
-export const isFirebaseConfigured = !isPlaceholder(apiKey) && !isPlaceholder(appId);
+/** Public anon key. Safe to ship: access is controlled by row level security. */
+export const supabaseAnonKey = isPlaceholder(rawKey) ? 'YOUR_SUPABASE_ANON_KEY' : rawKey;
+
+/** True when both Supabase values are present and not placeholders. */
+export const isSupabaseConfigured = !isPlaceholder(rawUrl) && !isPlaceholder(rawKey);

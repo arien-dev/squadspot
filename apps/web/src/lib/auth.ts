@@ -1,21 +1,19 @@
-import type { User } from 'firebase/auth';
-import {
-  createUserWithEmailAndPassword,
-  deleteUser,
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword,
-  signOut,
-} from 'firebase/auth';
+import type { User } from '@supabase/supabase-js';
 import { UserFacingError } from './errors';
-import { auth } from './firebase';
-import { createProfileOnce } from './firestore';
+import { supabase } from './supabase';
+
+export type { User };
 
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
 export async function signInWithEmail(email: string, password: string): Promise<void> {
-  await signInWithEmailAndPassword(auth, normalizeEmail(email), password);
+  const { error } = await supabase.auth.signInWithPassword({
+    email: normalizeEmail(email),
+    password,
+  });
+  if (error) throw error;
 }
 
 export async function registerWithEmail(
@@ -31,40 +29,47 @@ export async function registerWithEmail(
     throw new UserFacingError('Das Passwort braucht mindestens 8 Zeichen.');
   }
 
-  const normalizedEmail = normalizeEmail(email);
-  let created: User | null = null;
-  try {
-    const credential = await createUserWithEmailAndPassword(auth, normalizedEmail, password);
-    created = credential.user;
-    const profileEmail = created.email ?? normalizedEmail;
-    await createProfileOnce(created.uid, name, profileEmail);
-  } catch (error) {
-    if (created) {
-      // Do not leave a half-created Auth account without a profile.
-      try {
-        await deleteUser(created);
-      } catch {
-        // The account can be removed on the next sign-in attempt.
-      }
-    }
-    throw error;
+  // The database trigger creates the profile row from options.data.display_name.
+  const { data, error } = await supabase.auth.signUp({
+    email: normalizeEmail(email),
+    password,
+    options: { data: { display_name: name } },
+  });
+  if (error) throw error;
+
+  // Supabase returns an obfuscated user without identities when the address
+  // is already registered.
+  if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+    throw new UserFacingError('Diese E-Mail-Adresse wird bereits verwendet.');
   }
+  if (!data.session) {
+    throw new UserFacingError(
+      'Konto erstellt. Bestätige die E-Mail-Adresse oder deaktiviere die E-Mail-Bestätigung in Supabase.',
+    );
+  }
+}
+
+/** URL the password reset e-mail should open: this page. */
+export function passwordResetRedirectUrl(): string {
+  return `${window.location.origin}${window.location.pathname}`;
 }
 
 export async function requestPasswordReset(email: string): Promise<void> {
-  try {
-    await sendPasswordResetEmail(auth, normalizeEmail(email));
-  } catch (error) {
-    // Do not reveal whether an account exists for this address.
-    const code =
-      error && typeof error === 'object' && 'code' in error
-        ? String((error as { code?: unknown }).code)
-        : '';
-    if (code === 'auth/user-not-found') return;
-    throw error;
+  const { error } = await supabase.auth.resetPasswordForEmail(normalizeEmail(email), {
+    redirectTo: passwordResetRedirectUrl(),
+  });
+  if (error) throw error;
+}
+
+export async function updatePassword(password: string): Promise<void> {
+  if (password.length < 8) {
+    throw new UserFacingError('Das Passwort braucht mindestens 8 Zeichen.');
   }
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error) throw error;
 }
 
 export async function signOutUser(): Promise<void> {
-  await signOut(auth);
+  const { error } = await supabase.auth.signOut();
+  if (error) throw error;
 }

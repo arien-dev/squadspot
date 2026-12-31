@@ -3,16 +3,21 @@ import { BrandMark } from './components/BrandMark';
 import { ConfigMissing } from './components/ConfigMissing';
 import { Dashboard } from './components/Dashboard';
 import { Spinner } from './components/Feedback';
+import { ResetPasswordView } from './components/ResetPasswordView';
 import { useAuthUser } from './hooks/useAuthUser';
-import { isFirebaseConfigured } from './lib/config';
+import { usePasswordRecovery } from './hooks/usePasswordRecovery';
+import { isSupabaseConfigured } from './lib/config';
 
 export default function App() {
-  if (!isFirebaseConfigured) return <ConfigMissing />;
+  if (!isSupabaseConfigured) return <ConfigMissing />;
   return <AuthGate />;
 }
 
 function AuthGate() {
   const user = useAuthUser();
+  const [recovering, clearRecovering] = usePasswordRecovery();
+
+  if (recovering) return <ResetPasswordView onDone={clearRecovering} />;
 
   if (user === undefined) {
     return (
@@ -24,5 +29,5 @@ function AuthGate() {
     );
   }
   if (!user) return <AuthView />;
-  return <Dashboard key={user.uid} uid={user.uid} email={user.email} />;
+  return <Dashboard key={user.id} uid={user.id} email={user.email ?? null} />;
 }

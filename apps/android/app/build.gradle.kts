@@ -2,9 +2,9 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt.android)
-    alias(libs.plugins.google.services)
 }
 
 android {
@@ -26,6 +26,20 @@ android {
             .orElse("YOUR_ANDROID_MAPS_API_KEY")
             .get()
         manifestPlaceholders["mapsApiKey"] = mapsApiKey
+
+        // Supabase project configuration. Provide SUPABASE_URL and SUPABASE_ANON_KEY
+        // via Gradle properties or environment variables (CI uses GitHub variables).
+        // Both values are safe to ship in the app: the anon key is protected by RLS.
+        val supabaseUrl = providers.gradleProperty("SUPABASE_URL")
+            .orElse(providers.environmentVariable("SUPABASE_URL"))
+            .orElse("https://YOUR-PROJECT.supabase.co")
+            .get()
+        val supabaseAnonKey = providers.gradleProperty("SUPABASE_ANON_KEY")
+            .orElse(providers.environmentVariable("SUPABASE_ANON_KEY"))
+            .orElse("YOUR_SUPABASE_ANON_KEY")
+            .get()
+        buildConfigField("String", "SUPABASE_URL", "\"${supabaseUrl.replace("\"", "\\\"")}\"")
+        buildConfigField("String", "SUPABASE_ANON_KEY", "\"${supabaseAnonKey.replace("\"", "\\\"")}\"")
     }
 
     buildTypes {
@@ -83,10 +97,13 @@ dependencies {
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
 
-    implementation(platform(libs.firebase.bom))
-    implementation(libs.firebase.auth)
-    implementation(libs.firebase.firestore)
-    implementation(libs.firebase.messaging)
+    implementation(platform(libs.supabase.bom))
+    implementation(libs.supabase.auth)
+    implementation(libs.supabase.postgrest)
+    implementation(libs.supabase.realtime)
+    implementation(libs.ktor.client.okhttp)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.multiplatform.settings)
 
     implementation(libs.play.services.location)
     implementation(libs.play.services.maps)

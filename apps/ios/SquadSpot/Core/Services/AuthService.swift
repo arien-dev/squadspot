@@ -1,50 +1,48 @@
-import FirebaseAuth
 import Foundation
+import Supabase
 
-/// Wraps FirebaseAuth with async/await and coordinates account deletion.
-/// Registration and deletion are kept consistent with the Firestore rules.
+/// Wraps Supabase Auth (email/password) and coordinates account deletion.
+/// The profile row is created automatically by an `auth.users` trigger on
+/// sign-up, so registration never writes a profile itself.
 final class AuthService {
-    private let firestore: FirestoreService
+    static let notConfiguredMessage = "Die App ist noch nicht mit Supabase verbunden. Trage SUPABASE_URL und SUPABASE_ANON_KEY in SupabaseConfig.swift ein."
+
+    private let client: SupabaseClient
     private let sharedStore: SharedStore
 
-    init(firestore: FirestoreService, sharedStore: SharedStore) {
-        self.firestore = firestore
+    init(client: SupabaseClient, sharedStore: SharedStore) {
+        self.client = client
         self.sharedStore = sharedStore
     }
 
     var currentUid: String? {
-        Auth.auth().currentUser?.uid
+        client.auth.currentSession?.user.id.uuidString.lowercased()
     }
 
-    // MARK: - Auth state
-
-    static func observeAuthState(_ handler: @escaping (String?) -> Void) -> AuthStateDidChangeListenerHandle {
-        Auth.auth().addStateDidChangeListener { _, user in
-            handler(user?.uid)
-        }
-    }
-
-    static func removeAuthStateListener(_ handle: AuthStateDidChangeListenerHandle) {
-        Auth.auth().removeStateDidChangeListener(handle)
+    /// Emits the initial session and every sign-in / sign-out event.
+    var authStateChanges: AsyncStream<(event: AuthChangeEvent, session: Session?)> {
+        client.auth.authStateChanges
     }
 
     // MARK: - E-mail / password
 
-    func signIn(email: String, password: String) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            Auth.auth().signIn(withEmail: email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), password: password) { result, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else if result != nil {
-                    continuation.resume(returning: ())
-                } else {
-                    continuation.resume(throwing: AppError.unknown)
-                }
-            }
+    private func normalizedEmail(_ email: String) -> String {
+        email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private func requireConfiguration() throws {
+        guard SupabaseConfig.isConfigured else {
+            throw AppError.invalidData(Self.notConfiguredMessage)
         }
     }
 
+    func signIn(email: String, password: String) async throws {
+        try requireConfiguration()
+        _ = try await client.auth.signIn(email: normalizedEmail(email), password: password)
+    }
+
     func register(displayName: String, email: String, password: String) async throws {
+        try requireConfiguration()
         let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (2...60).contains(name.count) else {
             throw AppError.invalidData("Der Anzeigename muss zwischen 2 und 60 Zeichen lang sein.")
@@ -53,60 +51,31 @@ final class AuthService {
             throw AppError.invalidData("Das Passwort braucht mindestens 8 Zeichen.")
         }
 
-        let result: AuthDataResult = try await withCheckedThrowingContinuation { continuation in
-            Auth.auth().createUser(withEmail: email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), password: password) { result, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else if let result {
-                    continuation.resume(returning: result)
-                } else {
-                    continuation.resume(throwing: AppError.unknown)
-                }
-            }
-        }
+        let response = try await client.auth.signUp(
+            email: normalizedEmail(email),
+            password: password,
+            data: ["display_name": .string(name)]
+        )
 
-        let user = result.user
-        let profileEmail = user.email ?? email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        do {
-            try await firestore.createUserProfile(uid: user.uid, displayName: name, email: profileEmail)
-        } catch {
-            // Do not leave a half-created Auth account without a profile.
-            try? await deleteCurrentUser()
-            throw error
+        // Supabase may return a user without identities for an existing e-mail
+        // address instead of an error (anti-enumeration behaviour).
+        if let identities = response.user.identities, identities.isEmpty {
+            throw AppError.invalidData("Diese E-Mail-Adresse wird bereits verwendet.")
+        }
+        guard response.session != nil else {
+            throw AppError.invalidData("Konto erstellt. Bestätige die E-Mail-Adresse oder deaktiviere die E-Mail-Bestätigung in Supabase.")
         }
     }
 
     func sendPasswordReset(email: String) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            Auth.auth().sendPasswordReset(withEmail: email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) { error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume(returning: ())
-                }
-            }
-        }
+        try requireConfiguration()
+        // No redirect override: Supabase uses the configured Site URL, which
+        // points to the web app hosting the "new password" form.
+        try await client.auth.resetPasswordForEmail(normalizedEmail(email))
     }
 
-    func signOut() {
-        if let uid = currentUid, let token = sharedStore.fcmToken {
-            Task { try? await firestore.removeFCMToken(uid: uid, token: token) }
-        }
-        sharedStore.fcmToken = nil
-        try? Auth.auth().signOut()
-    }
-
-    // MARK: - Push token
-
-    func syncFCMToken(_ token: String) async {
-        guard let uid = currentUid else { return }
-        let previous = sharedStore.fcmToken
-        do {
-            try await firestore.syncFCMToken(uid: uid, token: token, previousToken: previous)
-            sharedStore.fcmToken = token
-        } catch {
-            // Token sync is retried on the next app start or token refresh.
-        }
+    func signOut() async {
+        try? await client.auth.signOut(scope: .local)
     }
 
     // MARK: - Account deletion
@@ -115,41 +84,18 @@ final class AuthService {
         guard !password.isEmpty else {
             throw AppError.invalidData("Bitte gib dein Passwort ein.")
         }
-        guard let user = Auth.auth().currentUser else { throw AppError.notAuthenticated }
-        let uid = user.uid
-        let email = user.email ?? ""
+        guard let user = client.auth.currentUser else { throw AppError.notAuthenticated }
+        let email = normalizedEmail(user.email ?? "")
 
-        // Re-authenticate first so the final Auth deletion is unlikely to fail
-        // after the Firestore cleanup.
-        let credential = EmailAuthProvider.credential(withEmail: email, password: password)
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            user.reauthenticate(with: credential) { _, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume(returning: ())
-                }
-            }
+        // Verify the password by signing in again before deleting anything.
+        do {
+            _ = try await client.auth.signIn(email: email, password: password)
+        } catch let error as AuthError where error.errorCode == .invalidCredentials {
+            throw AppError.invalidData("Das Passwort ist falsch.")
         }
 
-        try await firestore.leaveAllSquads(uid: uid)
-        try await firestore.clearTokensAndSquads(uid: uid)
-        try? await firestore.deleteLocation(uid: uid)
-        try await firestore.deleteUserProfile(uid: uid)
-        try await deleteCurrentUser()
+        try await client.rpc("delete_my_account").execute()
+        await signOut()
         sharedStore.clearUserData()
-    }
-
-    private func deleteCurrentUser() async throws {
-        guard let user = Auth.auth().currentUser else { return }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            user.delete { error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume(returning: ())
-                }
-            }
-        }
     }
 }

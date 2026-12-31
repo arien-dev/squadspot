@@ -6,8 +6,8 @@ import android.content.Context
 import de.ariendev.squadspot.R
 
 /**
- * Notification channels are created once at app start so both local
- * notifications and system-displayed FCM notifications use the same channel.
+ * Notification channels are created once at app start. Local squad updates
+ * (new members, stale locations) are posted on the updates channel.
  */
 object NotificationChannels {
     const val UPDATES_CHANNEL_ID = "squadspot_updates"

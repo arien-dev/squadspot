@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// App Group bridge between the app and the WidgetKit extension.
-/// Shared with the widget target (keep this file free of Firebase imports).
+/// Shared with the widget target (keep this file free of Supabase imports).
 @Observable
 final class SharedStore {
     static let appGroup = "group.de.ariendev.squadspot"
@@ -11,7 +11,6 @@ final class SharedStore {
         static let snapshot = "widget_snapshot_json"
         static let selectedSquadId = "selected_squad_id"
         static let onboardingCompleted = "onboarding_completed"
-        static let fcmToken = "fcm_token"
     }
 
     private let defaults: UserDefaults
@@ -32,16 +31,6 @@ final class SharedStore {
         didSet { defaults.set(onboardingCompleted, forKey: Keys.onboardingCompleted) }
     }
 
-    var fcmToken: String? {
-        didSet {
-            if let fcmToken {
-                defaults.set(fcmToken, forKey: Keys.fcmToken)
-            } else {
-                defaults.removeObject(forKey: Keys.fcmToken)
-            }
-        }
-    }
-
     private(set) var widgetSnapshot: WidgetSquadSnapshot?
 
     init() {
@@ -56,7 +45,6 @@ final class SharedStore {
 
         selectedSquadId = defaults.string(forKey: Keys.selectedSquadId)
         onboardingCompleted = defaults.bool(forKey: Keys.onboardingCompleted)
-        fcmToken = defaults.string(forKey: Keys.fcmToken)
         widgetSnapshot = Self.decodeSnapshot(
             raw: defaults.string(forKey: Keys.snapshot),
             decoder: decoder
@@ -72,7 +60,6 @@ final class SharedStore {
 
     func clearUserData() {
         selectedSquadId = nil
-        fcmToken = nil
     }
 
     /// Reads the snapshot straight from the App Group defaults. Used by the

@@ -1,6 +1,6 @@
 /**
  * Shared domain logic for the web client. Mirrors the Android and iOS
- * implementations and the Firestore contract in shared/firestore/SCHEMA.md.
+ * implementations and the Supabase contract in shared/supabase/SCHEMA.md.
  */
 
 export type SharingMode = 'live' | 'paused' | 'timed';
@@ -12,7 +12,6 @@ export interface UserProfile {
   displayName: string;
   initials: string;
   email: string;
-  fcmTokens: string[];
   sharingMode: SharingMode;
   sharingPrecision: SharingPrecision;
   sharingPausedUntil: number | null;
@@ -192,7 +191,7 @@ export function statusLabel(status: MemberStatus): string {
 }
 
 // ---------------------------------------------------------------------------
-// Firestore mapping
+// Supabase row mapping (PostgREST rows use snake_case and ISO-8601 timestamps)
 // ---------------------------------------------------------------------------
 
 function str(value: unknown, fallback = ''): string {
@@ -208,14 +207,11 @@ function optionalNum(value: unknown): number | null {
 }
 
 function millis(value: unknown): number | null {
-  if (value && typeof value === 'object' && 'toMillis' in value) {
-    const candidate = (value as { toMillis?: unknown }).toMillis;
-    if (typeof candidate === 'function') {
-      const result = (candidate as () => number).call(value);
-      return typeof result === 'number' && Number.isFinite(result) ? result : null;
-    }
-  }
   if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.length > 0) {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
   return null;
 }
 
@@ -232,49 +228,50 @@ function toSharingPrecision(value: unknown): SharingPrecision {
 }
 
 export function mapUser(uid: string, data: Data): UserProfile {
-  const displayName = str(data?.displayName).trim() || 'Unbekannt';
+  const displayName = str(data?.display_name).trim() || 'Unbekannt';
   return {
-    uid: str(data?.uid, uid),
+    uid: str(data?.id, uid),
     displayName,
     initials: str(data?.initials).slice(0, 2) || initialsFromDisplayName(displayName),
     email: str(data?.email),
-    fcmTokens: stringList(data?.fcmTokens),
-    sharingMode: toSharingMode(data?.sharingMode),
-    sharingPrecision: toSharingPrecision(data?.sharingPrecision),
-    sharingPausedUntil: millis(data?.sharingPausedUntil),
-    activeSquadIds: stringList(data?.activeSquadIds),
-    createdAt: millis(data?.createdAt) ?? 0,
-    updatedAt: millis(data?.updatedAt) ?? 0,
+    sharingMode: toSharingMode(data?.sharing_mode),
+    sharingPrecision: toSharingPrecision(data?.sharing_precision),
+    sharingPausedUntil: millis(data?.sharing_paused_until),
+    activeSquadIds: stringList(data?.active_squad_ids),
+    createdAt: millis(data?.created_at) ?? 0,
+    updatedAt: millis(data?.updated_at) ?? 0,
   };
 }
 
 export function mapSquad(squadId: string, data: Data): Squad {
+  const id = str(data?.id, squadId);
   return {
-    squadId: str(data?.squadId, squadId),
+    squadId: id,
     name: str(data?.name),
-    inviteCode: str(data?.inviteCode, squadId),
-    ownerUid: str(data?.ownerUid),
-    memberUids: stringList(data?.memberUids),
-    createdAt: millis(data?.createdAt) ?? 0,
+    // The squad id is also the invite code; there is no separate column.
+    inviteCode: id,
+    ownerUid: str(data?.owner_uid),
+    memberUids: stringList(data?.member_uids),
+    createdAt: millis(data?.created_at) ?? 0,
   };
 }
 
 export function mapLocation(uid: string, data: Data): LocationFix {
-  const battery = Math.min(100, Math.max(0, Math.trunc(num(data?.batteryLevel))));
+  const battery = Math.min(100, Math.max(0, Math.trunc(num(data?.battery_level))));
   return {
     uid: str(data?.uid, uid),
     lat: num(data?.lat),
     lng: num(data?.lng),
-    accuracyMeters: num(data?.accuracyMeters),
-    speedMps: optionalNum(data?.speedMps),
+    accuracyMeters: num(data?.accuracy_meters),
+    speedMps: optionalNum(data?.speed_mps),
     heading: optionalNum(data?.heading),
     batteryLevel: battery,
-    isCharging: data?.isCharging === true,
+    isCharging: data?.is_charging === true,
     precision: toSharingPrecision(data?.precision),
-    sharingMode: toSharingMode(data?.sharingMode),
-    updatedAt: millis(data?.updatedAt) ?? 0,
-    expiresAt: millis(data?.expiresAt) ?? 0,
-    squadIds: stringList(data?.squadIds),
+    sharingMode: toSharingMode(data?.sharing_mode),
+    updatedAt: millis(data?.updated_at) ?? 0,
+    expiresAt: millis(data?.expires_at) ?? 0,
+    squadIds: stringList(data?.squad_ids),
   };
 }
 

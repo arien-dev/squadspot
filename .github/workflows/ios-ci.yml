@@ -9,6 +9,7 @@ on:
     paths:
       - "apps/ios/**"
       - ".github/workflows/ios-ci.yml"
+  workflow_dispatch:
 
 concurrency:
   group: ios-ci-${{ github.ref }}
@@ -31,8 +32,26 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Provide placeholder Firebase config
-        run: cp GoogleService-Info.plist.example SquadSpot/GoogleService-Info.plist
+      # Supabase values come from repository variables. Without them the
+      # placeholders in SupabaseConfig.swift stay and the build still compiles.
+      - name: Configure Supabase
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib
+          p = pathlib.Path("SquadSpot/Core/Config/SupabaseConfig.swift")
+          s = p.read_text()
+          url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
+          key = os.environ.get("SUPABASE_ANON_KEY", "").strip()
+          if url:
+              s = s.replace('static let urlString = "https://YOUR-PROJECT.supabase.co"', f'static let urlString = "{url}"')
+          if key:
+              s = s.replace('static let anonKey = "YOUR_SUPABASE_ANON_KEY"', f'static let anonKey = "{key}"')
+          p.write_text(s)
+          print("Supabase config injected:", bool(url), bool(key))
+          PY
 
       - name: Generate Xcode project
         run: xcodegen generate

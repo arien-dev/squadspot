@@ -54,15 +54,17 @@ final class SettingsViewModel {
     var infoMessage: String?
 
     private let directory: SquadDirectory
-    private let firestore: FirestoreService
+    private let supabase: SupabaseService
     private let authService: AuthService
     private let widgetRefresher: WidgetRefresher
+    private let trackingCoordinator: TrackingCoordinator
 
     init(container: AppContainer) {
         self.directory = container.squadDirectory
-        self.firestore = container.firestoreService
+        self.supabase = container.supabaseService
         self.authService = container.authService
         self.widgetRefresher = container.widgetRefresher
+        self.trackingCoordinator = container.trackingCoordinator
     }
 
     var profile: UserProfile? {
@@ -88,24 +90,24 @@ final class SettingsViewModel {
         await performSettingAction(
             successMessage: "Teilen gestoppt. Dein Standort ist für andere entfernt."
         ) { uid in
-            try await self.firestore.updateSharingMode(uid: uid, mode: .paused, pausedUntil: nil)
+            try await self.supabase.updateSharingMode(uid: uid, mode: .paused, pausedUntil: nil)
             // Remove the document immediately. The profile listener also stops
             // all location updates and removes it while paused.
-            try? await self.firestore.deleteLocation(uid: uid)
+            try? await self.supabase.deleteLocation(uid: uid)
         }
     }
 
     func resumeSharing() async {
         await performSettingAction(successMessage: "Teilen ist wieder live.") { uid in
-            try await self.firestore.updateSharingMode(uid: uid, mode: .live, pausedUntil: nil)
+            try await self.supabase.updateSharingMode(uid: uid, mode: .live, pausedUntil: nil)
         }
     }
 
     func startTimer(_ choice: TimerChoice) async {
         let until = choice.endDate()
         await performSettingAction(successMessage: "Timer gestartet: \(choice.title).") { uid in
-            try await self.firestore.updateSharingMode(uid: uid, mode: .timed, pausedUntil: until)
-            try? await self.firestore.deleteLocation(uid: uid)
+            try await self.supabase.updateSharingMode(uid: uid, mode: .timed, pausedUntil: until)
+            try? await self.supabase.deleteLocation(uid: uid)
         }
     }
 
@@ -115,14 +117,14 @@ final class SettingsViewModel {
             ? "Grobe Präzision aktiv. Neue Standorte werden auf zwei Nachkommastellen gerundet."
             : "Präzise Standorte aktiv."
         await performSettingAction(successMessage: message) { uid in
-            try await self.firestore.setSharingPrecision(uid: uid, precision: precision)
+            try await self.supabase.setSharingPrecision(uid: uid, precision: precision)
         }
     }
 
     // MARK: - Account
 
     func signOut() {
-        authService.signOut()
+        Task { await authService.signOut() }
     }
 
     func deleteAccount(password: String) async {
@@ -158,6 +160,7 @@ final class SettingsViewModel {
         do {
             try await block(uid)
             infoMessage = successMessage
+            trackingCoordinator.permissionsChanged()
             await widgetRefresher.refresh()
         } catch {
             errorMessage = error.userMessage

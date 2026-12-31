@@ -28,7 +28,6 @@ function user(overrides: Partial<UserProfile> = {}): UserProfile {
     displayName: 'Arien Tschemeris',
     initials: 'AT',
     email: 'arien@example.com',
-    fcmTokens: [],
     sharingMode: 'live',
     sharingPrecision: 'precise',
     sharingPausedUntil: null,
@@ -199,43 +198,76 @@ describe('formatting', () => {
   });
 });
 
-describe('Firestore mapping', () => {
-  it('maps a profile with defaults and timestamps', () => {
+describe('Supabase row mapping', () => {
+  it('maps a profile with defaults and ISO timestamps', () => {
     const profile = mapUser('u1', {
-      displayName: 'Arien Tschemeris',
-      activeSquadIds: ['ABC123'],
-      createdAt: { toMillis: () => 1000 },
-      sharingMode: 'timed',
-      sharingPausedUntil: { toMillis: () => 2000 },
+      id: 'u1',
+      display_name: 'Arien Tschemeris',
+      active_squad_ids: ['ABC123'],
+      created_at: '2026-12-31T10:00:00.000+00:00',
+      updated_at: '2026-12-31T10:00:05+00:00',
+      sharing_mode: 'timed',
+      sharing_paused_until: '2026-12-31T12:00:00+00:00',
     });
     expect(profile.uid).toBe('u1');
+    expect(profile.displayName).toBe('Arien Tschemeris');
     expect(profile.initials).toBe('AT');
     expect(profile.sharingMode).toBe('timed');
-    expect(profile.sharingPausedUntil).toBe(2000);
-    expect(profile.createdAt).toBe(1000);
-    expect(profile.fcmTokens).toEqual([]);
+    expect(profile.sharingPausedUntil).toBe(Date.parse('2026-12-31T12:00:00+00:00'));
+    expect(profile.createdAt).toBe(Date.parse('2026-12-31T10:00:00.000+00:00'));
     expect(profile.sharingPrecision).toBe('precise');
+    expect(profile.activeSquadIds).toEqual(['ABC123']);
+    expect('fcmTokens' in profile).toBe(false);
   });
 
   it('maps squads and locations with safe fallbacks', () => {
-    const mappedSquad = mapSquad('ABC123', { name: 'Runde', memberUids: ['u1', 7, 'u2'] });
+    const mappedSquad = mapSquad('ABC123', {
+      id: 'ABC123',
+      name: 'Runde',
+      owner_uid: 'u1',
+      member_uids: ['u1', 7, 'u2'],
+      created_at: '2026-12-31T10:00:00Z',
+    });
     expect(mappedSquad.squadId).toBe('ABC123');
     expect(mappedSquad.inviteCode).toBe('ABC123');
+    expect(mappedSquad.ownerUid).toBe('u1');
     expect(mappedSquad.memberUids).toEqual(['u1', 'u2']);
+    expect(mappedSquad.createdAt).toBe(Date.parse('2026-12-31T10:00:00Z'));
 
     const fix = mapLocation('u1', {
+      uid: 'u1',
       lat: 52.5,
       lng: 13.4,
-      batteryLevel: 140,
-      updatedAt: { toMillis: () => 500 },
-      expiresAt: { toMillis: () => 900 },
-      squadIds: ['ABC123'],
+      accuracy_meters: 12,
+      battery_level: 140,
+      is_charging: true,
+      updated_at: '2026-12-31T10:00:00Z',
+      expires_at: '2027-01-01T10:00:00Z',
+      squad_ids: ['ABC123'],
+      sharing_mode: 'timed',
     });
     expect(fix.batteryLevel).toBe(100);
-    expect(fix.isCharging).toBe(false);
-    expect(fix.updatedAt).toBe(500);
-    expect(fix.expiresAt).toBe(900);
+    expect(fix.isCharging).toBe(true);
+    expect(fix.accuracyMeters).toBe(12);
+    expect(fix.updatedAt).toBe(Date.parse('2026-12-31T10:00:00Z'));
+    expect(fix.expiresAt).toBe(Date.parse('2027-01-01T10:00:00Z'));
     expect(fix.speedMps).toBeNull();
-    expect(fix.sharingMode).toBe('live');
+    expect(fix.sharingMode).toBe('timed');
+    expect(fix.squadIds).toEqual(['ABC123']);
+  });
+
+  it('falls back on unsafe values and missing timestamps', () => {
+    const fix = mapLocation('u1', { lat: 'x', battery_level: -5, updated_at: 'not-a-date' });
+    expect(fix.lat).toBe(0);
+    expect(fix.batteryLevel).toBe(0);
+    expect(fix.updatedAt).toBe(0);
+    expect(fix.expiresAt).toBe(0);
+
+    const profile = mapUser('u9', {});
+    expect(profile.uid).toBe('u9');
+    expect(profile.displayName).toBe('Unbekannt');
+    expect(profile.initials).toBe('UN');
+    expect(profile.activeSquadIds).toEqual([]);
+    expect(profile.sharingPausedUntil).toBeNull();
   });
 });

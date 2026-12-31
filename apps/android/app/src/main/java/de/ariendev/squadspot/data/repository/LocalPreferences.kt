@@ -26,7 +26,6 @@ class LocalPreferences @Inject constructor(
     private object Keys {
         val SELECTED_SQUAD_ID = stringPreferencesKey("selected_squad_id")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
-        val FCM_TOKEN = stringPreferencesKey("fcm_token")
         val WIDGET_SNAPSHOT = stringPreferencesKey("widget_snapshot_json")
     }
 
@@ -38,17 +37,11 @@ class LocalPreferences @Inject constructor(
         .map { it[Keys.ONBOARDING_COMPLETED] ?: false }
         .distinctUntilChanged()
 
-    val fcmToken: Flow<String?> = dataStore.data
-        .map { it[Keys.FCM_TOKEN] }
-        .distinctUntilChanged()
-
     val widgetSnapshot: Flow<String?> = dataStore.data
         .map { it[Keys.WIDGET_SNAPSHOT] }
         .distinctUntilChanged()
 
     suspend fun selectedSquadIdOnce(): String? = dataStore.data.first()[Keys.SELECTED_SQUAD_ID]
-
-    suspend fun fcmTokenOnce(): String? = dataStore.data.first()[Keys.FCM_TOKEN]
 
     suspend fun widgetSnapshotOnce(): String? = dataStore.data.first()[Keys.WIDGET_SNAPSHOT]
 
@@ -62,12 +55,6 @@ class LocalPreferences @Inject constructor(
         dataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
     }
 
-    suspend fun setFcmToken(token: String?) {
-        dataStore.edit { prefs ->
-            if (token == null) prefs.remove(Keys.FCM_TOKEN) else prefs[Keys.FCM_TOKEN] = token
-        }
-    }
-
     suspend fun setWidgetSnapshot(json: String) {
         dataStore.edit { it[Keys.WIDGET_SNAPSHOT] = json }
     }
@@ -75,7 +62,6 @@ class LocalPreferences @Inject constructor(
     suspend fun clearUserData() {
         dataStore.edit { prefs ->
             prefs.remove(Keys.SELECTED_SQUAD_ID)
-            prefs.remove(Keys.FCM_TOKEN)
             prefs.remove(Keys.WIDGET_SNAPSHOT)
         }
     }

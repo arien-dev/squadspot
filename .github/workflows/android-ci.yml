@@ -9,6 +9,7 @@ on:
     paths:
       - "apps/android/**"
       - ".github/workflows/android-ci.yml"
+  workflow_dispatch:
 
 concurrency:
   group: android-ci-${{ github.ref }}
@@ -39,13 +40,17 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Provide placeholder Firebase config
-        run: cp app/google-services.json.example app/google-services.json
-
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
+      # Supabase values come from repository variables (Settings -> Secrets and
+      # variables -> Actions -> Variables). Without them the build still works
+      # with placeholder values, but the APK cannot reach a backend.
       - name: Unit tests and debug APK
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+          MAPS_API_KEY: ${{ vars.MAPS_API_KEY }}
         run: |
           set -o pipefail
           ./gradlew --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee build.log

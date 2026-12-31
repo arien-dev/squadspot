@@ -1,196 +1,233 @@
-import FirebaseFirestore
 import Foundation
 import Observation
+import Supabase
 
 /// Single real-time data source for the signed-in user's profile, squads and
-/// visible member snapshots. Every document is fetched by ID; no collection
-/// queries are used, so Firestore rules can validate each request.
+/// visible member snapshots. Data is loaded with PostgREST queries; Supabase
+/// Realtime events are only change hints that trigger a debounced reload.
 @MainActor
 @Observable
 final class SquadDirectory {
-    private let firestore: FirestoreService
+    private let client: SupabaseClient
+    private let supabase: SupabaseService
 
     private(set) var profile: UserProfile?
     private(set) var squads: [Squad] = []
     private(set) var membersBySquad: [String: [MemberSnapshot]] = [:]
     private(set) var errorMessage: String?
 
+    /// Called for local notifications (new members, stale locations).
+    @ObservationIgnored var onLocalNotification: ((_ title: String, _ body: String, _ squadId: String) -> Void)?
+
     @ObservationIgnored private var uid: String?
-    @ObservationIgnored private var profileListener: ListenerRegistration?
-    @ObservationIgnored private var squadListeners: [String: ListenerRegistration] = [:]
-    @ObservationIgnored private var memberUserListeners: [String: ListenerRegistration] = [:]
-    @ObservationIgnored private var memberLocationListeners: [String: ListenerRegistration] = [:]
     @ObservationIgnored private var memberUsers: [String: UserProfile] = [:]
     @ObservationIgnored private var memberLocations: [String: LocationFix] = [:]
     @ObservationIgnored private var tickerTask: Task<Void, Never>?
+    @ObservationIgnored private var reloadTask: Task<Void, Never>?
+    @ObservationIgnored private var subscribeTask: Task<Void, Never>?
+    @ObservationIgnored private var channel: RealtimeChannelV2?
+    @ObservationIgnored private var realtimeSubscriptions: [RealtimeSubscription] = []
+    @ObservationIgnored private var isLoading = false
+    @ObservationIgnored private var needsReload = false
+    @ObservationIgnored private var didLoadOnce = false
+    @ObservationIgnored private var knownMemberUids: Set<String> = []
+    @ObservationIgnored private var knownMembersBySquad: [String: Set<String>] = [:]
+    @ObservationIgnored private var staleKeys: Set<String> = []
 
-    init(firestore: FirestoreService) {
-        self.firestore = firestore
+    init(client: SupabaseClient, supabase: SupabaseService) {
+        self.client = client
+        self.supabase = supabase
     }
 
     func start(uid: String) {
         stop()
         self.uid = uid
         errorMessage = nil
-        profileListener = firestore.observeUser(uid: uid) { [weak self] result in
-            Task { @MainActor [weak self] in
-                self?.handleProfile(result, for: uid)
-            }
-        }
+        startRealtime(uid: uid)
+        scheduleReload(debounce: false)
         tickerTask = Task { [weak self] in
+            var ticks = 0
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 30_000_000_000)
                 guard !Task.isCancelled else { return }
-                self?.recomputeSnapshots()
+                guard let self else { return }
+                self.recomputeSnapshots()
+                ticks += 1
+                if ticks % 2 == 0 {
+                    // Fallback reload every 60 seconds if a Realtime event is missed.
+                    self.scheduleReload(debounce: false)
+                }
             }
         }
     }
 
     func stop() {
-        profileListener?.remove()
-        profileListener = nil
-        squadListeners.values.forEach { $0.remove() }
-        squadListeners.removeAll()
-        memberUserListeners.values.forEach { $0.remove() }
-        memberUserListeners.removeAll()
-        memberLocationListeners.values.forEach { $0.remove() }
-        memberLocationListeners.removeAll()
         tickerTask?.cancel()
         tickerTask = nil
-        memberUsers.removeAll()
-        memberLocations.removeAll()
+        reloadTask?.cancel()
+        reloadTask = nil
+        subscribeTask?.cancel()
+        subscribeTask = nil
+        realtimeSubscriptions = []
+        if let channel {
+            self.channel = nil
+            let client = self.client
+            Task {
+                await client.removeChannel(channel)
+            }
+        }
+        uid = nil
+        isLoading = false
+        needsReload = false
+        didLoadOnce = false
+        knownMemberUids = []
+        knownMembersBySquad = [:]
+        staleKeys = []
+        memberUsers = [:]
+        memberLocations = [:]
         squads = []
         membersBySquad = [:]
         profile = nil
-        uid = nil
     }
 
-    // MARK: - Profile and squad listeners
+    // MARK: - Realtime hints
 
-    private func handleProfile(_ result: Result<UserProfile?, Error>, for uid: String) {
-        guard self.uid == uid else { return }
-        switch result {
-        case .failure(let error):
-            errorMessage = error.userMessage
-        case .success(let profile):
-            errorMessage = nil
-            self.profile = profile
-            guard let profile else { return }
-            syncSquadListeners(activeIds: profile.activeSquadIds)
-            syncMemberListeners()
-            recomputeSnapshots()
+    private func startRealtime(uid: String) {
+        let channel = client.channel("squadspot-directory:\(uid)")
+        let onChange: @Sendable (AnyAction) -> Void = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.scheduleReload(debounce: true)
+            }
         }
-    }
-
-    private func syncSquadListeners(activeIds: [String]) {
-        let wanted = Set(activeIds)
-        for (squadId, listener) in squadListeners where !wanted.contains(squadId) {
-            listener.remove()
-            squadListeners[squadId] = nil
-            squads.removeAll { $0.squadId == squadId }
-        }
-        for squadId in activeIds where squadListeners[squadId] == nil {
-            squadListeners[squadId] = firestore.observeSquad(squadId: squadId) { [weak self] result in
-                Task { @MainActor [weak self] in
-                    self?.handleSquad(squadId: squadId, result: result)
-                }
+        realtimeSubscriptions = [
+            channel.onPostgresChange(AnyAction.self, schema: "public", table: "profiles", callback: onChange),
+            channel.onPostgresChange(AnyAction.self, schema: "public", table: "squads", callback: onChange),
+            channel.onPostgresChange(AnyAction.self, schema: "public", table: "locations", callback: onChange),
+        ]
+        self.channel = channel
+        subscribeTask = Task {
+            do {
+                try await channel.subscribeWithError()
+            } catch {
+                // Realtime only accelerates updates; the 60 second reload still runs.
             }
         }
     }
 
-    private func handleSquad(squadId: String, result: Result<Squad?, Error>) {
-        switch result {
-        case .failure:
-            // A squad we just left can be unreadable. Remove it locally; the
-            // profile listener decides which IDs are still active.
-            squadListeners[squadId]?.remove()
-            squadListeners[squadId] = nil
-            squads.removeAll { $0.squadId == squadId }
-        case .success(let squad):
-            if let squad {
-                if let index = squads.firstIndex(where: { $0.squadId == squadId }) {
-                    squads[index] = squad
-                } else {
-                    squads.append(squad)
-                }
-                squads.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-            } else {
-                squads.removeAll { $0.squadId == squadId }
+    // MARK: - Loading
+
+    private func scheduleReload(debounce: Bool) {
+        guard uid != nil else { return }
+        if isLoading {
+            needsReload = true
+            return
+        }
+        reloadTask?.cancel()
+        reloadTask = Task { [weak self] in
+            if debounce {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard !Task.isCancelled else { return }
+            }
+            await self?.reload()
+        }
+    }
+
+    private func reload() async {
+        guard let uid else { return }
+        isLoading = true
+        do {
+            let data = try await supabase.loadDirectory(uid: uid)
+            if self.uid == uid {
+                apply(data, uid: uid)
+                errorMessage = nil
+            }
+        } catch {
+            if self.uid == uid, profile == nil {
+                errorMessage = error.userMessage
             }
         }
-        syncMemberListeners()
+        isLoading = false
+        if needsReload, self.uid == uid {
+            needsReload = false
+            scheduleReload(debounce: false)
+        }
+    }
+
+    private func apply(_ data: DirectoryData, uid: String) {
+        guard let loadedProfile = data.profile else {
+            profile = nil
+            return
+        }
+
+        let sortedSquads = data.squads.sorted {
+            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+        let newUsers = data.users
+
+        // Local notification for members that joined since the last load.
+        if didLoadOnce {
+            for squad in sortedSquads {
+                guard let previous = knownMembersBySquad[squad.squadId] else { continue }
+                let joined = Set(squad.memberUids).subtracting(previous).subtracting([uid])
+                for memberUid in joined {
+                    let name = newUsers[memberUid]?.displayName ?? "Jemand"
+                    onLocalNotification?(
+                        "Neues Mitglied",
+                        "\(name) ist Squad „\(squad.name)“ beigetreten.",
+                        squad.squadId
+                    )
+                }
+            }
+        }
+
+        profile = newUsers[loadedProfile.uid] ?? loadedProfile
+        memberUsers = newUsers
+        memberLocations = data.locations
+        squads = sortedSquads
+        knownMembersBySquad = Dictionary(
+            uniqueKeysWithValues: sortedSquads.map { ($0.squadId, Set($0.memberUids)) }
+        )
         recomputeSnapshots()
+        notifyStaleMembers(uid: uid, initial: !didLoadOnce)
+        knownMemberUids = Set(newUsers.keys)
+        didLoadOnce = true
     }
 
-    // MARK: - Member listeners
+    // MARK: - Local stale notifications
 
-    private func syncMemberListeners() {
-        let wanted = Set(squads.flatMap { $0.memberUids })
-
-        for (memberUid, listener) in memberUserListeners where !wanted.contains(memberUid) {
-            listener.remove()
-            memberUserListeners[memberUid] = nil
-            memberUsers[memberUid] = nil
-        }
-        for (memberUid, listener) in memberLocationListeners where !wanted.contains(memberUid) {
-            listener.remove()
-            memberLocationListeners[memberUid] = nil
-            memberLocations[memberUid] = nil
-        }
-
-        for memberUid in wanted {
-            if memberUserListeners[memberUid] == nil {
-                memberUserListeners[memberUid] = firestore.observeUser(uid: memberUid) { [weak self] result in
-                    Task { @MainActor [weak self] in
-                        self?.handleMemberUser(memberUid: memberUid, result: result)
-                    }
+    private func notifyStaleMembers(uid: String, initial: Bool) {
+        let now = Date()
+        var nextKeys = Set<String>()
+        for squad in squads {
+            for memberUid in squad.memberUids where memberUid != uid {
+                guard let user = memberUsers[memberUid] else { continue }
+                let location = memberLocations[memberUid]
+                guard MemberStatusResolver.resolve(user: user, location: location, at: now) == .stale else {
+                    continue
                 }
-            }
-            if memberLocationListeners[memberUid] == nil {
-                memberLocationListeners[memberUid] = firestore.observeLocation(uid: memberUid) { [weak self] result in
-                    Task { @MainActor [weak self] in
-                        self?.handleMemberLocation(memberUid: memberUid, result: result)
-                    }
+                let stamp = location?.updatedAt.timeIntervalSince1970 ?? 0
+                let key = "\(squad.squadId)|\(memberUid)|\(stamp)"
+                nextKeys.insert(key)
+                let isNewMember = !knownMemberUids.contains(memberUid)
+                if !initial && !isNewMember && !staleKeys.contains(key) {
+                    onLocalNotification?(
+                        "Standort veraltet",
+                        "\(user.displayName) hat länger keinen Standort aktualisiert.",
+                        squad.squadId
+                    )
                 }
             }
         }
+        staleKeys = nextKeys
     }
 
-    private func handleMemberUser(memberUid: String, result: Result<UserProfile?, Error>) {
-        switch result {
-        case .success(let user):
-            if let user {
-                memberUsers[memberUid] = user
-            } else {
-                memberUsers[memberUid] = nil
-            }
-        case .failure:
-            memberUsers[memberUid] = nil
-        }
-        recomputeSnapshots()
-    }
-
-    private func handleMemberLocation(memberUid: String, result: Result<LocationFix?, Error>) {
-        switch result {
-        case .success(let location):
-            if let location {
-                memberLocations[memberUid] = location
-            } else {
-                memberLocations[memberUid] = nil
-            }
-        case .failure:
-            // Rules deny location reads while a member pauses. Show "pausiert"
-            // or "alt" from the profile status instead of surfacing an error.
-            memberLocations[memberUid] = nil
-        }
-        recomputeSnapshots()
-    }
+    // MARK: - Snapshots
 
     private func recomputeSnapshots() {
         let now = Date()
         var next: [String: [MemberSnapshot]] = [:]
         for squad in squads {
-            let snapshots = squad.memberUids.compactMap { memberUid -> MemberSnapshot? in
+            next[squad.squadId] = squad.memberUids.compactMap { memberUid in
                 guard let user = memberUsers[memberUid] else { return nil }
                 return MemberStatusResolver.snapshot(
                     user: user,
@@ -198,7 +235,6 @@ final class SquadDirectory {
                     at: now
                 )
             }
-            next[squad.squadId] = snapshots
         }
         membersBySquad = next
     }

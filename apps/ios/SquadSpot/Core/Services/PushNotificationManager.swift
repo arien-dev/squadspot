@@ -1,13 +1,12 @@
-import FirebaseMessaging
 import UIKit
 import UserNotifications
 
-/// Configures Firebase Messaging and forwards APNs registration, FCM tokens,
-/// foreground notifications and notification taps to the app container.
-final class PushNotificationManager: NSObject, MessagingDelegate, UNUserNotificationCenterDelegate {
+/// Manages local notifications and notification taps. SquadSpot has no remote
+/// push: the app posts local notifications for events it observes while it is
+/// running.
+final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate {
     static let shared = PushNotificationManager()
 
-    var onToken: ((String) -> Void)?
     var onRefreshRequested: (() -> Void)?
     var onOpenSquad: ((String) -> Void)?
 
@@ -17,24 +16,16 @@ final class PushNotificationManager: NSObject, MessagingDelegate, UNUserNotifica
         super.init()
     }
 
-    /// Call after FirebaseApp.configure().
+    /// Call once at app start.
     func configure() {
         guard !isConfigured else { return }
         isConfigured = true
-        Messaging.messaging().delegate = self
         UNUserNotificationCenter.current().delegate = self
     }
 
     @discardableResult
     func requestAuthorization() async -> Bool {
-        let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])) ?? false
-        if granted {
-            await MainActor.run {
-                UIApplication.shared.registerForRemoteNotifications()
-            }
-            syncTokenIfPossible()
-        }
-        return granted
+        (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])) ?? false
     }
 
     func notificationAuthorizationGranted() async -> Bool {
@@ -44,45 +35,20 @@ final class PushNotificationManager: NSObject, MessagingDelegate, UNUserNotifica
             || settings.authorizationStatus == .ephemeral
     }
 
-    func syncTokenIfPossible() {
-        Messaging.messaging().token { [weak self] token, _ in
-            guard let token else { return }
-            DispatchQueue.main.async {
-                self?.onToken?(token)
+    /// Shows a local notification when notifications are allowed. The squad ID
+    /// travels in userInfo so a tap opens the squad deep link.
+    func postLocalNotification(title: String, body: String, squadId: String?) {
+        Task {
+            guard await notificationAuthorizationGranted() else { return }
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            content.sound = .default
+            if let squadId {
+                content.userInfo = ["squadId": squadId]
             }
-        }
-    }
-
-    /// Re-registers for APNs when notifications are already allowed, then
-    /// syncs the FCM token. APNs registration is per app launch, so this must
-    /// run on every sign-in, not only right after the permission dialog.
-    func registerIfAuthorizedAndSync() async {
-        let granted = await notificationAuthorizationGranted()
-        guard granted else { return }
-        await MainActor.run {
-            UIApplication.shared.registerForRemoteNotifications()
-        }
-        syncTokenIfPossible()
-    }
-
-    // MARK: - APNs forwarding (called from AppDelegate)
-
-    func didRegisterForRemoteNotifications(deviceToken: Data) {
-        Messaging.messaging().apnsToken = deviceToken
-        syncTokenIfPossible()
-    }
-
-    func didFailToRegisterForRemoteNotifications(error: Error) {
-        // Simulators and devices without APNs provisioning do not deliver a
-        // token. Token sync simply retries the next time registration succeeds.
-    }
-
-    // MARK: - MessagingDelegate
-
-    func messaging(_ messaging: Messaging, didReceiveRegistrationToken fcmToken: String?) {
-        guard let fcmToken else { return }
-        DispatchQueue.main.async { [weak self] in
-            self?.onToken?(fcmToken)
+            let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+            try? await UNUserNotificationCenter.current().add(request)
         }
     }
 

@@ -3,13 +3,19 @@ package de.ariendev.squadspot.di
 import android.content.Context
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationServices
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FirebaseFirestore
+import com.russhwolf.settings.SharedPreferencesSettings
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import de.ariendev.squadspot.BuildConfig
+import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.auth.Auth
+import io.github.jan.supabase.auth.SettingsSessionManager
+import io.github.jan.supabase.createSupabaseClient
+import io.github.jan.supabase.postgrest.Postgrest
+import io.github.jan.supabase.realtime.Realtime
 import javax.inject.Singleton
 
 @Module
@@ -18,11 +24,24 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideFirebaseAuth(): FirebaseAuth = FirebaseAuth.getInstance()
-
-    @Provides
-    @Singleton
-    fun provideFirestore(): FirebaseFirestore = FirebaseFirestore.getInstance()
+    fun provideSupabaseClient(@ApplicationContext context: Context): SupabaseClient {
+        val sessionPreferences = context.getSharedPreferences(
+            "squadspot_supabase_session",
+            Context.MODE_PRIVATE,
+        )
+        return createSupabaseClient(
+            supabaseUrl = BuildConfig.SUPABASE_URL.trim().trimEnd('/'),
+            supabaseKey = BuildConfig.SUPABASE_ANON_KEY.trim(),
+        ) {
+            install(Auth) {
+                sessionManager = SettingsSessionManager(
+                    SharedPreferencesSettings(sessionPreferences),
+                )
+            }
+            install(Postgrest)
+            install(Realtime)
+        }
+    }
 
     @Provides
     @Singleton

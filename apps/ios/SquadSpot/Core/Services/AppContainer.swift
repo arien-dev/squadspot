@@ -1,12 +1,13 @@
 import Foundation
+import Supabase
 
-/// Manual dependency container. It is created once in SquadSpotApp after
-/// FirebaseApp.configure() and passed explicitly through the view tree.
-/// MainActor-isolated because it owns the main-actor UI state services.
+/// Manual dependency container. It is created once in SquadSpotApp and passed
+/// explicitly through the view tree. MainActor-isolated because it owns the
+/// main-actor UI state services.
 @MainActor
 final class AppContainer {
     let sharedStore: SharedStore
-    let firestoreService: FirestoreService
+    let supabaseService: SupabaseService
     let authService: AuthService
     let locationManager: LocationManager
     let pushManager: PushNotificationManager
@@ -17,15 +18,17 @@ final class AppContainer {
 
     init() {
         let sharedStore = SharedStore()
-        let firestore = FirestoreService()
-        let auth = AuthService(firestore: firestore, sharedStore: sharedStore)
+        let client = SupabaseClient(supabaseURL: SupabaseConfig.url, supabaseKey: SupabaseConfig.anonKey)
+        let supabase = SupabaseService(client: client)
+        let auth = AuthService(client: client, sharedStore: sharedStore)
         let locationManager = LocationManager()
         let pushManager = PushNotificationManager.shared
-        let directory = SquadDirectory(firestore: firestore)
-        let refresher = WidgetRefresher(firestore: firestore, auth: auth, sharedStore: sharedStore)
+        let directory = SquadDirectory(client: client, supabase: supabase)
+        let refresher = WidgetRefresher(supabase: supabase, auth: auth, sharedStore: sharedStore)
         let coordinator = TrackingCoordinator(
             locationManager: locationManager,
-            firestore: firestore,
+            directory: directory,
+            supabase: supabase,
             auth: auth,
             sharedStore: sharedStore,
             widgetRefresher: refresher
@@ -33,7 +36,7 @@ final class AppContainer {
         let router = AppRouter()
 
         self.sharedStore = sharedStore
-        self.firestoreService = firestore
+        self.supabaseService = supabase
         self.authService = auth
         self.locationManager = locationManager
         self.pushManager = pushManager
@@ -49,6 +52,9 @@ final class AppContainer {
         }
         pushManager.onOpenSquad = { [weak router] squadId in
             router?.openSquad(squadId)
+        }
+        directory.onLocalNotification = { title, body, squadId in
+            pushManager.postLocalNotification(title: title, body: body, squadId: squadId)
         }
     }
 }

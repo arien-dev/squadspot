@@ -17,14 +17,14 @@ final class SquadsViewModel {
     var infoMessage: String?
 
     private let directory: SquadDirectory
-    private let firestore: FirestoreService
+    private let supabase: SupabaseService
     private let auth: AuthService
     private let sharedStore: SharedStore
     private let widgetRefresher: WidgetRefresher
 
     init(container: AppContainer) {
         self.directory = container.squadDirectory
-        self.firestore = container.firestoreService
+        self.supabase = container.supabaseService
         self.auth = container.authService
         self.sharedStore = container.sharedStore
         self.widgetRefresher = container.widgetRefresher
@@ -74,7 +74,7 @@ final class SquadsViewModel {
         defer { pendingAction = nil }
 
         do {
-            let squad = try await firestore.createSquad(name: name, uid: uid)
+            let squad = try await supabase.createSquad(name: name, uid: uid)
             sharedStore.selectedSquadId = squad.squadId
             newSquadName = ""
             infoMessage = "Squad „\(squad.name)“ erstellt. Teile den Code \(squad.inviteCode)."
@@ -103,7 +103,7 @@ final class SquadsViewModel {
         defer { pendingAction = nil }
 
         do {
-            let squad = try await firestore.joinSquad(rawCode: code, uid: uid)
+            let squad = try await supabase.joinSquad(rawCode: code, uid: uid)
             sharedStore.selectedSquadId = squad.squadId
             inviteCodeInput = ""
             infoMessage = "Du bist Squad „\(squad.name)“ beigetreten."
@@ -126,7 +126,7 @@ final class SquadsViewModel {
         defer { pendingAction = nil }
 
         do {
-            try await firestore.leaveSquad(squadId: squadId, uid: uid)
+            try await supabase.leaveSquad(squadId: squadId, uid: uid)
             if sharedStore.selectedSquadId == squadId {
                 sharedStore.selectedSquadId = nil
             }

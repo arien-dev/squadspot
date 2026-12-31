@@ -6,5 +6,5 @@
     <string name="location_channel_name">Standort teilen</string>
     <string name="location_channel_description">Dauerhafte, dezente Benachrichtigung für das Teilen deines Standorts.</string>
     <string name="updates_channel_name">Squad-Updates</string>
-    <string name="updates_channel_description">Hinweise zu neuen Mitgliedern und Einladungen.</string>
+    <string name="updates_channel_description">Hinweise zu neuen Mitgliedern und veralteten Standorten.</string>
 </resources>

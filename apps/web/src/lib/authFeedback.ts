@@ -1,7 +1,7 @@
-// Registration turns the Firebase user into a signed-in state before the
-// profile document is written. If the profile write then fails, the auth
-// account is removed and the login view mounts again. This small bridge keeps
-// the error message so the user sees why registration failed.
+// Registration turns the Supabase user into a signed-in state right away. If
+// registration then fails (for example because the e-mail is already used or
+// e-mail confirmation is still enabled), the login view mounts again. This
+// small bridge keeps the error message so the user sees why it failed.
 let pendingAuthError: string | null = null;
 
 export function rememberAuthError(message: string | null): void {

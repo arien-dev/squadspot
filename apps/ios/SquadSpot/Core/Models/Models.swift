@@ -12,7 +12,6 @@ enum LiveConfig {
     static let inviteCodeAlphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
     static let maxSquadMembers = 50
     static let maxSquadsPerUser = 30
-    static let maxFCMTokens = 10
 }
 
 enum InviteCode {
@@ -49,7 +48,7 @@ enum ProfileNames {
     }
 }
 
-// MARK: - Firestore models
+// MARK: - Data models
 
 enum SharingMode: String, Codable, CaseIterable, Identifiable {
     case live
@@ -93,7 +92,6 @@ struct UserProfile: Identifiable, Equatable {
     var displayName: String
     var initials: String
     var email: String
-    var fcmTokens: [String]
     var sharingMode: SharingMode
     var sharingPrecision: SharingPrecision
     var sharingPausedUntil: Date?

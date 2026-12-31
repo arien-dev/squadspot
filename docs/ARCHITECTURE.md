@@ -1,62 +1,86 @@
 # SquadSpot — Architektur
 
-SquadSpot ist ein Monorepo mit zwei nativen Clients, einer Web-App und einem gemeinsamen Backend-Vertrag. Es gibt keinen eigenen Anwendungsserver: Firestore ist die einzige Datenquelle, Firebase Auth die einzige Identität, FCM der Transportweg für Hinweise. Die Security Rules sind die Vertrauensgrenze. Push-Nachrichten sendet ein kleiner Cloud-Functions-Dienst (TypeScript) im Ordner `shared/firestore/functions`.
+SquadSpot ist ein Monorepo mit zwei nativen Clients, einer Web-App und einem gemeinsamen Backend. Es gibt keinen eigenen Anwendungsserver: **Supabase** (kostenloser Tarif) liefert Postgres, Auth (E-Mail/Passwort) und Realtime. Die Sicherheitsgrenze sind Row-Level-Security-Regeln in Postgres. Schreibende Squad- und Standortaktionen laufen über `SECURITY DEFINER`-RPCs; die Clients lesen nur, was die RLS-Regeln erlauben. Remote-Push (FCM/APNs) gibt es nicht mehr.
 
 ## Überblick
 
 ```text
-┌──────────────────────┐        ┌──────────────────────┐
-│  Android (Kotlin)    │        │  iOS (SwiftUI)       │
-│  Compose · Hilt      │        │  @Observable · MVVM  │
-│  FusedLocation       │        │  CoreLocation        │
-│  Glance Widget       │        │  WidgetKit Extension │
-└──────────┬───────────┘        └──────────┬───────────┘
-           │  Firebase SDK                 │  Firebase SDK / SPM
-           ▼                               ▼
-┌───────────────────────────────────────────────────────┐
-│ Firestore: users/{uid} · squads/{squadId} · locations/{uid}
-│ Auth (E-Mail/Passwort) · FCM (Token-Registrierung)    │
-│ Security Rules (shared/firestore/firestore.rules)     │
-└──────────────────────────┬────────────────────────────┘
-                           │ Admin SDK
-              ┌────────────▼────────────────────────────┐
-              │ Cloud Functions (shared/firestore/functions)
-              │ notifySquadMemberJoined · notifyStaleLocations
-              │ cleanupSquadAlertState · sendSquadInvite
-              └─────────────────────────────────────────┘
+┌──────────────────────┐        ┌──────────────────────┐        ┌──────────────────────┐
+│ Android (Kotlin)     │        │ iOS (SwiftUI)        │        │ Web (React/Vite)     │
+│ Compose · Hilt       │        │ @Observable · MVVM   │        │ @supabase/supabase-js│
+│ supabase-kt 3.0.3    │        │ supabase-swift 2.56  │        │ Leaflet + OSM        │
+│ Glance Widget        │        │ WidgetKit Extension  │        │ GitHub Pages         │
+└──────────┬───────────┘        └──────────┬───────────┘        └──────────┬───────────┘
+           │ HTTPS (PostgREST, Auth, Realtime WSS) gescoped durch RLS      │
+           ▼                               ▼                               ▼
+┌───────────────────────────────────────────────────────────────────────────────────────┐
+│ Supabase Free (Postgres + Auth + Realtime)                                            │
+│ profiles · squads · locations                                                         │
+│ RPCs: create_squad · join_squad · leave_squad · rename_squad · publish_location ·     │
+│       delete_my_account                                                               │
+│ Trigger: auth.users → profiles; RLS-Helfer: shares_squad, can_see_location            │
+└───────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Die **Web-App** (`apps/web`, React/Vite/TypeScript) nutzt dasselbe Firestore-/Auth-Backend über das Firebase JS SDK und wird optional über Firebase Hosting (`apps/web/firebase.json`) ausgeliefert. Sie liest Profile, Squads und Standorte, schreibt aber keine Standorte und keine FCM-Tokens.
+Die **Web-App** (`apps/web`) nutzt dasselbe Backend über `@supabase/supabase-js`, wird kostenlos über GitHub Pages ausgeliefert und schreibt nur Squads (per RPC). Sie liest Profile, Squads und Standorte und schreibt niemals Standorte.
 
 ## Entscheidungen mit Tragweite
 
 ### Squad-ID = Invite-Code
 
-Ein Squad wird unter `squads/{squadId}` gespeichert, wobei `squadId == inviteCode` gilt (`^[A-Z0-9]{6}$`). Wer den Code kennt, kennt damit die Dokument-ID und kann genau dieses eine Dokument lesen und sich selbst eintragen. Dadurch braucht kein Client eine Listenabfrage; die Rules können jeden Zugriff gegen ein einzelnes Dokument und den Batch-Endzustand prüfen. Der Preis: Codes sind zugleich Zugangsschlüssel mit begrenzter Entropie (36^6 ≈ 2,18 Mrd.) und ohne eingebaute Ratenbegrenzung. Vor öffentlichem Start sollte App Check oder ein Callable-Function-Join dazukommen.
+Ein Squad wird unter `squads.id` gespeichert, wobei die ID der sechsstellige Invite-Code ist (`^[A-Z0-9]{6}$`). Clients können Squads nicht auflisten: Die RLS-Regel erlaubt `SELECT` nur für Mitglieder (`auth.uid() = any(member_uids)`). Wer einen Code kennt, wird über die RPC `join_squad(code)` Mitglied; die RPC prüft Code-Format, Existenz, Mitgliederlimit (50) und Squad-Limit (30) und trägt die ID atomar in `squads.member_uids` und `profiles.active_squad_ids` ein. Der Code bleibt ein Zugangsschlüssel mit begrenzter Entropie (36^6 ≈ 2,18 Mrd.) und ohne eingebaute Ratenbegrenzung.
 
-### Keine Sammlungsabfragen
+### Array-Denormalisierung statt Joins
 
-Beide Clients beobachten ausschließlich Dokumente, deren IDs sie kennen: das eigene Profil, Squads aus `activeSquadIds`, Mitgliedsprofile und deren Standorte. Firestore-Listener halten diese Daten live. Die Security Rules verbieten `list` auf allen drei Collections.
+`profiles.active_squad_ids` und `squads.member_uids` spiegeln die Mitgliedschaft als Arrays. Dadurch bleiben die bisherigen Client-Modelle und die RLS-Prüfungen einfach (`&&`-Überschneidung), und das Laden braucht nur vier Abfragen:
 
-### Atomare Squad-Übergänge
+1. eigenes Profil (`profiles` where `id = uid`)
+2. Squads (`squads` where `id in active_squad_ids`)
+3. Profile aller Mitglieder (`profiles` where `id in member_uids`)
+4. Standorte aller Mitglieder (`locations` where `uid in member_uids`)
 
-Erstellen, Beitreten und Verlassen schreiben Squad und `users/{uid}.activeSquadIds` in einem Batch. Die Rules stellen mit `getAfter()` sicher, dass ein Nutzer pro Schreibvorgang höchstens ein Squad ergänzt und dass dieses Squad ihn danach als Mitglied führt. Dadurch kann niemand fremde Squads in seine `activeSquadIds` aufnehmen, um deren Standorte zu lesen.
+Konsistenz erzwingen die RPCs (alle Schreibzugriffe auf Mitgliedschaften laufen über sie) und Spaltenrechte: `authenticated` darf `profiles` nur in `display_name`, `initials`, `sharing_mode`, `sharing_precision`, `sharing_paused_until` ändern.
 
-### Pause löscht das Standort-Dokument
+### RPCs statt direkter Schreiber
 
-Pausieren (Live → Pausiert, Timer-Start, „Alle teilen stoppen“) entfernt `locations/{uid}` sofort und stoppt alle Standort-Updates. Zusätzlich verweigern die Rules jedem anderen Nutzer das Lesen, solange das Profil pausiert ist oder der Timer läuft. Es reicht also nie, sich nur auf die Löschung zu verlassen; und es bleibt nie ein sichtbarer Standort zurück, wenn ein Client im Hintergrund nicht löschen kann.
+| RPC | Wirkung |
+|---|---|
+| `create_squad(p_name)` | erzeugt Code, Squad und Mitgliedschaft; max. 30 Squads pro Nutzer |
+| `join_squad(p_code)` | tritt bei; idempotent; max. 50 Mitglieder |
+| `leave_squad(p_squad_id)` | verlässt Squad; Owner-Übergabe an das alphabetisch erste verbleibende Mitglied; letztes Mitglied löscht den Squad; löscht den eigenen Standort, wenn kein Squad übrig ist |
+| `rename_squad(p_squad_id, p_name)` | benennt um (nur Mitglieder) |
+| `publish_location(...)` | rundet bei „Grob“ auf zwei Nachkommastellen, prüft Wertebereiche, setzt `updated_at`/`expires_at` (24 h) und `squad_ids` serverseitig; gibt `[]` zurück und löscht die eigene Zeile, wenn pausiert, Timer läuft oder kein Squad existiert |
+| `delete_my_account()` | verlässt alle Squads, löscht Standort, Profil und `auth.users`-Zeile; Clients verifizieren vorher das Passwort per erneutem Login |
 
-Ein abgelaufener Timer setzt das Teilen automatisch wieder auf live: Der Client wartet bis `sharingPausedUntil`, startet die Standort-Pipeline neu und schreibt beim nächsten frischen Fix. Solange kein frischer Fix vorliegt, bleibt das Dokument gelöscht.
+Alle RPCs sind `SECURITY DEFINER` mit festem `search_path`, laufen als Funktionsbesitzer und sind nur für `authenticated` ausführbar. Sie sperren das Profil per Advisory-Lock und den Squad per `FOR UPDATE`, damit parallele Beitritte weder das 50er-Limit noch die 30er-Grenze überschreiten.
 
-### Grundeinstellung „niemand sieht etwas“
+### RLS ohne Rekursion
 
-Ohne Squad (`activeSquadIds` leer) wird weder getrackt noch ein Standort geschrieben, und ein vorhandenes Dokument wird gelöscht. Die Rules erzwingen dasselbe, weil `locations.squadIds` exakt `users.activeSquadIds` entsprechen muss und eine Überschneidung mit dem Leser nötig ist.
+RLS-Regeln auf `profiles` dürfen nicht direkt `profiles` abfragen (Endlosrekursion). Deshalb kapseln die `SECURITY DEFINER`-Funktionen `shares_squad(target)` und `can_see_location(owner)` die Prüfungen:
+
+- **profiles:** eigenes Profil oder gemeinsamer Squad (`active_squad_ids &&`). Auflisten ist damit faktisch auf die eigene Squad-Blase begrenzt.
+- **squads:** nur eigene Mitgliedschaft.
+- **locations:** eigene Zeile oder (`expires_at > now()` und `sharing_mode <> 'paused'` und Zielprofil teilt aktiv (`live` oder `timed` mit abgelaufenem Timer) und gemeinsamer Squad).
+
+Direkte Tabellenrechte: `anon`/`authenticated` haben kein `INSERT/UPDATE/DELETE` auf `profiles` oder `squads`; `locations` erlaubt nur `DELETE` der eigenen Zeile. Der `anon`-Select auf `profiles` liefert immer null Zeilen (Policies gelten nur für `authenticated`) und dient allein dem Keep-Alive-Ping.
+
+### Pause blendet aus und löscht
+
+Pausieren setzt `sharing_mode = 'paused'` (oder `timed` mit `sharing_paused_until`). Die RLS-Regel blendet den Standort sofort für alle anderen aus, selbst wenn ein Client das Löschen nicht mehr geschafft hat. Zusätzlich löscht der Client `locations/{uid}` und stoppt die Standort-Pipeline. `publish_location` verweigert das Schreiben und löscht die Zeile, solange pausiert wird oder kein Squad existiert. Nach Ablauf des Timers teilt der Client wieder live, sobald ein frischer Standort vorliegt.
+
+### Profile per Trigger
+
+Registrierung läuft über `supabase.auth.signUp` mit `options.data.display_name` (Web) bzw. demselben Metadatenfeld in Android/iOS. Ein Trigger auf `auth.users` legt die Zeile in `profiles` an (Initialen und E-Mail-Fallback inklusive). Clients schreiben bei der Registrierung keine Profile und können kein halbes Konto hinterlassen. `email`, `id`, `created_at` und `active_squad_ids` sind für direkte Client-Updates gesperrt; `initials` und `updated_at` setzt ein Trigger immer serverseitig.
+
+### Realtime als Hinweis, nicht als Quelle
+
+Alle drei Clients abonnieren `postgres_changes` auf `profiles`, `squads` und `locations` (ohne Filter; RLS begrenzt die Zustellung). Jedes Ereignis löst einen **Reload der vier Abfragen** aus (entprellt ~300 ms). Zusätzlich lädt der Client spätestens nach 60 Sekunden neu (Web/Android 45–60 s, iOS 60 s). So bleiben fehlende Ereignisse, Reconnects oder RLS-Eigenheiten harmlos. Die Tabellen sind in `supabase_realtime` aufgenommen und haben `REPLICA IDENTITY FULL`, damit Realtime RLS auch für alte Zeilen prüfen kann.
 
 ## Datenfluss
 
-### Standort schreiben
+### Standort schreiben (nur Apps)
 
-1. **Permission:** Android fragt erst Vordergrund-Standort ab, danach Hintergrund-Standort und Benachrichtigungen jeweils über eine erklärende UI. iOS fragt `WhenInUse` ab und führt danach ein explizites Upgrade auf `Always` durch; eine Verweigerung wird mit einem Hinweis auf die Systemeinstellungen abgefedert.
+1. **Permission:** Android fragt erst Vordergrund-Standort ab, danach Hintergrund-Standort und Benachrichtigungen jeweils über eine erklärende UI. iOS fragt `WhenInUse` ab und führt danach ein explizites Upgrade auf `Always` durch.
 2. **Bewegung erkennen:** Android vergleicht Geschwindigkeit (> 1,2 m/s) und Bewegung (≥ 25 m) im Foreground-Service. iOS macht dasselbe im `CLLocationManagerDelegate`.
 3. **Adaptive Intervalle:**
 
@@ -64,15 +88,15 @@ Ohne Squad (`activeSquadIds` leer) wird weder getrackt noch ein Standort geschri
    |---|---|---|
    | Bewegung | `PRIORITY_HIGH_ACCURACY`, 10 s, 15 m Mindestdistanz, max. Verzögerung 15 s | `kCLLocationAccuracyBest`, `distanceFilter = 15`; zusätzlich Significant-Change-Monitoring |
    | Stillstand | `PRIORITY_BALANCED_POWER_ACCURACY`, 120 s, 100 m, max. Verzögerung 240 s | `kCLLocationAccuracyHundredMeters`, `distanceFilter = 100` |
-   | Pause / kein Squad | Updates entfernt, Dokument gelöscht, Service bleibt für Timer/Squad-Beitritt bereit | Alle Updates gestoppt (inkl. Significant-Change), Dokument gelöscht |
+   | Pause / kein Squad | Updates entfernt, Zeile gelöscht, Service bleibt für Timer/Squad-Beitritt bereit | Alle Updates gestoppt (inkl. Significant-Change), Zeile gelöscht |
 
    Nach 5 Minuten ohne Bewegung fällt der Client in den Stillstandsmodus zurück.
-4. **Aufbereitung:** Beide Clients runden bei `sharingPrecision == "coarse"` Breiten- und Längengrad auf zwei Nachkommastellen, bevor irgendetwas geschrieben wird. `accuracyMeters`, `speedMps`, `heading`, `batteryLevel` und `isCharging` werden mitgeführt. `expiresAt` liegt 24 Stunden in der Zukunft. `updatedAt` setzt der Server (`serverTimestamp`).
-5. **Schreiben:** `locations/{uid}` wird mit `set` geschrieben. Ein Firestore-Listener aktualisiert die Karte der anderen Mitglieder.
+4. **Aufbereitung:** Beide Clients runden bei `sharingPrecision == "coarse"` bereits lokal auf zwei Nachkommastellen (der Server rundet zusätzlich). `accuracyMeters`, `speedMps`, `heading`, `batteryLevel`, `isCharging` werden mitgeführt.
+5. **Schreiben:** `rpc("publish_location", ...)` upsertet `locations/{uid}`. Der Server setzt `precision`, `sharing_mode`, `squad_ids`, `updated_at = now()` und `expires_at = now() + 24h`. Ein Realtime-Ereignis (plus Reload) aktualisiert die Karte der anderen Mitglieder.
 
 ### Standort lesen und darstellen
 
-Die Rules geben `locations/{uid}` nur frei, wenn `expiresAt` in der Zukunft liegt, das Ziel aktiv teilt, das Dokument nicht als pausiert markiert ist und sich die Squad-IDs mit den eigenen überschneiden. Clients werten zusätzlich den Profilstatus aus:
+Die RLS-Regel gibt fremde Standorte nur frei, wenn sie nicht abgelaufen sind, das Zielprofil aktiv teilt und ein gemeinsamer Squad existiert. Clients werten zusätzlich den Profilstatus aus:
 
 | Zustand | Bedingung | Anzeige |
 |---|---|---|
@@ -80,45 +104,51 @@ Die Rules geben `locations/{uid}` nur frei, wenn `expiresAt` in der Zukunft lieg
 | alt (`stale`) | kein Standort oder `updatedAt` älter als 5 Minuten | grauer Status-Punkt, kein Puls |
 | live | Standort jünger als 5 Minuten | grüner Status-Punkt; Puls-Ring nur bei Update jünger als 2 Minuten |
 
-Ein pausierter oder abgelaufener Standort wird nie als „live“ dargestellt. Die Distanz wird nur zwischen zwei sichtbaren Pins berechnet (Haversine bzw. `CLLocation.distance`); die eigene Distanz entfällt, pausierte Mitglieder haben keine Distanz.
+Die Distanz wird nur zwischen zwei sichtbaren Pins berechnet (Haversine bzw. `CLLocation.distance`); die eigene Distanz entfällt, pausierte Mitglieder haben keine Distanz.
 
 ### Auth und Konto
 
-- Registrierung legt zuerst den Auth-Account an und schreibt dann `users/{uid}`. Schlägt das Profil fehl, wird der Auth-Account wieder gelöscht, damit kein halbes Konto zurückbleibt.
-- Die Rules binden `uid` und `email` an das Auth-Token; `fcmTokens` ist auf 10 Einträge begrenzt, `activeSquadIds` auf 30.
-- **Konto löschen** (nur mit Passwort-Bestätigung): Re-Authentifizierung, alle Squads verlassen inklusive Owner-Übergabe bzw. Löschung des letzten Squads, Standort, Tokens und `activeSquadIds` leeren, Profil löschen, Auth-Account löschen. Das mobile Client-SDK darf Auth-Accounts nach Re-Authentifizierung löschen; der letzte aktive Login sollte nicht zu alt sein.
-- **Squad verlassen:** Der Owner übergibt die Owner-Rolle alphabetisch an das erste verbleibende Mitglied; ist er das letzte Mitglied, wird das Squad gelöscht. Jeder Client zeigt vorher einen passenden Bestätigungstext.
+- **Registrierung:** `signUp` mit E-Mail, Passwort und Metadaten `display_name`; Validierung im Client (Name 2–60 Zeichen, Passwort ≥ 8). Der Profil-Trigger legt die Zeile an. Ist „Confirm email“ in Supabase aktiv, liefert `signUp` keine Sitzung; die App zeigt dann einen erklärenden Hinweis. Bestehende E-Mail-Adressen werden über `identities: []` bzw. den Fehlercode `user_already_exists` erkannt.
+- **Anmeldung:** `signInWithPassword` (E-Mail kleingeschrieben/geschnitten).
+- **Passwort-Reset:** `resetPasswordForEmail`; der Link öffnet die in Supabase konfigurierte Site URL (Web-App). Die Web-App erkennt `PASSWORD_RECOVERY` bzw. `type=recovery` und zeigt das Formular „Neues Passwort“ (`updateUser({ password })`). Apps rufen `resetPasswordForEmail` ohne Redirect auf und nutzen dieselbe Seite.
+- **Konto löschen (Apps):** Passwort abfragen, `signInWithPassword(email, passwort)` als erneute Bestätigung (Fehler → „Das Passwort ist falsch.“), dann `rpc("delete_my_account")`, danach lokal abmelden und lokale Daten/Widget leeren. Die RPC entfernt Mitgliedschaften inklusive Owner-Übergabe, Standort, Profil und `auth.users`-Zeile.
+- **Squad verlassen:** Owner-Übergabe an das alphabetisch erste verbleibende Mitglied (by uid text); letztes Mitglied löscht den Squad. Jeder Client zeigt vorher einen passenden Bestätigungstext.
 
 ## Clients
 
 ### Android
 
-- **DI:** Hilt (`di/AppModule.kt`) stellt Firebase, `FusedLocationProviderClient`, Repositories und Use Cases bereit. ViewModels sind `@HiltViewModel`.
-- **Schichten:** `data/model` (Firestore-Contract), `data/remote` (Mappings, Auth, Fehlerübersetzung), `data/repository` (Auth, Squads, Standort, lokale Preferences, Widget), `domain/usecase` (Rundung, Statusauflösung, Distanz, Formatierer, Invite-Codes), `service`, `widget`, `ui`.
-- **Lokaler Cache:** DataStore Preferences speichert den Widget-Snapshot (JSON) und App-Einstellungen. Firestore bleibt die Wahrheit für alle sichtbaren Daten; die Offline-Persistenz des Firestore-SDK übernimmt das Caching der Lesedaten.
-- **Vordergrund-Service:** `LocationTrackingService` ist `foregroundServiceType="location"` und `START_STICKY`. Die Notification ist still, permanent und hat eine Aktion „Pause“ bzw. „Fortsetzen“, die `sharingMode` direkt setzt. Der Service beobachtet das Profil: Bei Pause, Timer oder leerer Squad-Liste werden Updates entfernt und das Dokument gelöscht; nach Ablauf des Timers oder einem Squad-Beitritt startet das Tracking mit einem frischen Fix.
-- **Widget:** `SquadSpotWidget` (Glance) liest den Snapshot aus DataStore, zeigt bis zu 4 Mitglieder und öffnet per Klick den echten URI-Deep-Link `squadspot://squad/{squadId}`: Die Aktion startet `MainActivity` mit `Intent.ACTION_VIEW` und der URI als `data` (explizite Komponente, damit der Intent als Widget-PendingIntent erlaubt ist). `RefreshWidgetAction` schreibt einen frischen Snapshot und ruft `updateAll`. `WidgetRefreshWorker` (WorkManager, 15 min) hält den Snapshot aktuell, wenn die App nicht aktiv ist.
-- **Deep Link:** `MainActivity` ist `singleTop` und verarbeitet `squadspot://squad/{squadId}` in `onCreate`/`onNewIntent` aus `intent.data`. Zusätzlich liest sie den historischen Extra `EXTRA_SQUAD_ID` und die FCM-Extras `squadId`/`squad_id`, die bei System-Benachrichtigungen ankommen. Der AppViewModel wählt den Squad auf der Karte aus.
+- **DI:** Hilt (`di/AppModule.kt`) stellt den `SupabaseClient` (Auth, Postgrest, Realtime), `FusedLocationProviderClient`, Repositories und Use Cases bereit. ViewModels sind `@HiltViewModel`.
+- **Konfiguration:** `BuildConfig.SUPABASE_URL` und `BuildConfig.SUPABASE_ANON_KEY` aus Gradle-Property/Umgebungsvariable (Platzhalter als Default). Kein `google-services.json` mehr.
+- **Schichten:** `data/model` (unveränderte camelCase-Modelle, Millisekunden-Timestamps), `data/remote` (Supabase-DTOs, Mapper, Auth, Fehlerübersetzung), `data/repository` (Auth, Squads, Standort, lokale Preferences, Widget), `domain/usecase` (Rundung, Statusauflösung, Distanz, Formatierer, Invite-Codes), `service`, `widget`, `ui`.
+- **Daten:** `SquadRepository` hält einen Snapshot-Store (StateFlow) mit eigenem Profil, Squads, Mitgliederprofilen und sichtbaren Standorten. `SquadRepository` lädt bei Realtime-Ereignissen (entprellt 300 ms) und alle 45 Sekunden neu; ein 30-Sekunden-Ticker berechnet Status neu. Öffentliche Flows (`profileFlow`, `squadsFlow`, `membersFlow`, `squadFlow`, `locationFlow`) bleiben für die UI stabil.
+- **Lokaler Cache:** DataStore Preferences speichert den Widget-Snapshot und App-Einstellungen. Supabase ist die Wahrheit für alle sichtbaren Daten; die UI hält den zuletzt geladenen Snapshot im Speicher.
+- **Vordergrund-Service:** `LocationTrackingService` ist `foregroundServiceType="location"` und `START_STICKY`. Die Notification ist still, permanent und hat eine Aktion „Pause“ bzw. „Fortsetzen“, die `sharingMode` direkt setzt. Der Service beobachtet das Profil: Bei Pause, Timer oder leerer Squad-Liste werden Updates entfernt und die Zeile gelöscht; nach Ablauf des Timers oder einem Squad-Beitritt startet das Tracking mit einem frischen Fix. Standort-Uploads laufen über `publish_location`.
+- **Hinweise:** `SquadUpdateNotifier` erzeugt lokale Benachrichtigungen (neues Mitglied, Standort > 10 Minuten alt, einmal pro Stale-Phase) über den bestehenden Kanal `squadspot_updates`, dedupliziert, mit Deep Link `squadspot://squad/{squadId}`. Es gibt keinen Fern-Push-Empfänger mehr.
+- **Widget:** `SquadSpotWidget` (Glance) liest den Snapshot aus DataStore, zeigt bis zu 4 Mitglieder und öffnet per Klick den URI-Deep-Link `squadspot://squad/{squadId}`: Die Aktion startet `MainActivity` mit `Intent.ACTION_VIEW` und der URI als `data`. `RefreshWidgetAction` schreibt einen frischen Snapshot und ruft `updateAll`. `WidgetRefreshWorker` (WorkManager, 15 min) hält den Snapshot aktuell.
+- **Deep Link:** `MainActivity` ist `singleTop` und verarbeitet `squadspot://squad/{squadId}` in `onCreate`/`onNewIntent` aus `intent.data`. Zusätzlich wird der historische Extra `EXTRA_SQUAD_ID` gelesen. Der AppViewModel wählt den Squad auf der Karte aus.
 
 ### iOS
 
-- **DI:** `AppContainer` erzeugt Services manuell nach `FirebaseApp.configure()` und reicht sie explizit in die Views. `SessionViewModel` beobachtet Firebase Auth und startet/beendet `SquadDirectory`, `TrackingCoordinator`, Token-Sync und Widget-Refresh.
+- **DI:** `AppContainer` erzeugt den `SupabaseClient` (URL und anon key aus `SupabaseConfig`) und die Services und reicht sie explizit in die Views. `SessionViewModel` beobachtet den Auth-Stream (`authStateChanges`) und startet/beendet `SquadDirectory`, `TrackingCoordinator` und Widget-Refresh.
 - **State:** `@Observable`-Klassen (`SquadDirectory`, `SessionViewModel`, ViewModels, `AppRouter`, `SharedStore`) mit `@MainActor` für UI-nahe Typen. Views lesen den State direkt und binden ihn über `@Bindable` bzw. `@State`.
-- **Standort:** `LocationManager` kapselt `CLLocationManager` und den Berechtigungsstufenwechsel. `TrackingCoordinator` verbindet Profil und Pipeline, veröffentlicht Standorte, löscht bei Pause/ohne Squad und plant den Timer-Neustart als `Task`. `allowsBackgroundLocationUpdates` wird nur mit `Always` gesetzt.
-- **Karte:** SwiftUI `Map` mit `Annotation`-Pins (Liquid-Glass-Kreis, Initialen, Status-Punkt, Puls-Ring), horizontalem Squad-Picker und einem `.sheet` mit drei Detents (136 pt, 46 %, large). Der kollabierte Zustand erlaubt Interaktion mit der Karte dahinter.
-- **Widget:** Die Extension enthält nur `SquadSpotWidget.swift`, `SquadSpotWidgetBundle.swift`, `WidgetSnapshot.swift` und `SharedStore.swift`. Sie liest den JSON-Snapshot aus dem App-Group-`UserDefaults` (`group.de.ariendev.squadspot`, Schlüssel `widget_snapshot_json`). Der TimelineProvider liefert einen Eintrag und fordert mindestens nach 15 Minuten einen neuen an; die App ruft `WidgetCenter.reloadTimelines` nach Uploads, Einstellungsänderungen, Squad-Änderungen und Push-Eingängen auf.
-- **Deep Link:** `squadspot://squad/{squadId}` wird in `SquadSpotApp.onOpenURL` an `AppRouter` gegeben. Der Router setzt `pendingSquadId` und den Tab „Karte“; `MapView` konsumiert den Wert und wählt das Squad, auch wenn es erst nach dem Start geladen wird. Das Widget setzt denselben Link über `.widgetURL`; Benachrichtigungs-Taps öffnen ihn über `PushNotificationManager.onOpenSquad`.
-- **Push:** `PushNotificationManager` registriert sich bei jedem Start mit Anmeldung erneut bei APNs (sofern Benachrichtigungen erlaubt sind) und lädt den FCM-Token in `users/{uid}.fcmTokens` hoch. APNs-Token werden manuell in `AppDelegate` an Firebase Messaging weitergereicht (`FirebaseAppDelegateProxyEnabled = false`). Vordergrund-Banner und Notification-Taps landen im `UNUserNotificationCenterDelegate`.
-- **Assets:** `Assets.xcassets` enthält `AppIcon` (alle iPhone-Größen und 1024 px) und `LaunchBackground`; die Startansicht nutzt die Farbe aus dem Katalog.
+- **Daten:** `SupabaseService` kapselt PostgREST-Abfragen, RPCs und die snake_case-DTOs; `SquadDirectory` lädt die vier Abfragen, abonniert Realtime-Änderungen (entprellt) und lädt alle 60 Sekunden nach. Lokale Hinweise (neues Mitglied, Standort veraltet) werden bei Änderungen erzeugt.
+- **Standort:** `LocationManager` kapselt `CLLocationManager` und den Berechtigungsstufenwechsel. `TrackingCoordinator` verbindet Profil und Pipeline, veröffentlicht Standorte per `publish_location`, löscht bei Pause/ohne Squad und plant den Timer-Neustart als `Task`. `allowsBackgroundLocationUpdates` wird nur mit `Always` gesetzt.
+- **Karte:** SwiftUI `Map` mit `Annotation`-Pins (Liquid-Glass-Kreis, Initialen, Status-Punkt, Puls-Ring), horizontalem Squad-Picker und einem `.sheet` mit drei Detents (136 pt, 46 %, large).
+- **Widget:** Die Extension enthält nur `SquadSpotWidget.swift`, `SquadSpotWidgetBundle.swift`, `WidgetSnapshot.swift` und `SharedStore.swift`. Sie liest den JSON-Snapshot aus dem App-Group-`UserDefaults` (`group.de.ariendev.squadspot`, Schlüssel `widget_snapshot_json`). Der TimelineProvider liefert einen Eintrag und fordert mindestens nach 15 Minuten einen neuen an; die App ruft `WidgetCenter.reloadTimelines` nach Uploads, Einstellungsänderungen, Squad-Änderungen und lokalen Hinweisen auf.
+- **Deep Link:** `squadspot://squad/{squadId}` wird in `SquadSpotApp.onOpenURL` an `AppRouter` gegeben. Der Router setzt `pendingSquadId` und den Tab „Karte“; `MapView` konsumiert den Wert. Das Widget setzt denselben Link über `.widgetURL`; Benachrichtigungs-Taps öffnen ihn über `PushNotificationManager.onOpenSquad`.
+- **Hinweise:** `PushNotificationManager` verwaltet nur noch lokale Benachrichtigungen (Berechtigung, Anzeige, Tap-Weiterleitung). APNs/FCM-Registrierung, `aps-environment` und der Hintergrundmodus `remote-notification` sind entfernt.
+- **Assets:** `Assets.xcassets` enthält `AppIcon` (alle iPhone-Größen und 1024 px) und `LaunchBackground`.
 
 ### Web
 
-- **Stack:** React 19, Vite, TypeScript (strict), Firebase JS SDK (Auth/Firestore), Leaflet 1.9 mit OpenStreetMap-Kacheln. Einstieg: `apps/web/src/main.tsx`, Konfiguration aus `VITE_FIREBASE_*` (Standard-Projekt `squadspot-67`).
-- **Daten:** `hooks/useSquadDirectory.ts` spiegelt die iOS-Klasse `SquadDirectory`: Listener nur per Dokument-ID (eigenes Profil → `activeSquadIds` → Squads → Mitgliederprofile → Standorte), Statusauflösung und Distanz in `lib/domain.ts` identisch zu den Apps. Keine Sammlungsabfragen. Standort-Listener werden nur für Mitglieder gehalten, die laut Profil aktiv teilen; pausierte Mitglieder werden übersprungen.
-- **Schreiben:** `lib/firestore.ts` Registrierung (`users/{uid}` einmalig, gemeinsam mit dem Bootstrap nach Login), Squad erstellen (Batch: Squad + `activeSquadIds`, 6-facher Retry bei Code-Kollision) und Beitreten (Batch). Abmelden, Passwort-Reset und Fehlerübersetzung in `lib/auth.ts` und `lib/errors.ts`. Kein Schreiben von `locations/{uid}`, keine FCM-Tokens, keine Konto-Löschung und kein Verlassen von Squads (dafür die Apps nutzen).
+- **Stack:** React 19, Vite, TypeScript (strict), `@supabase/supabase-js`, Leaflet 1.9 mit OpenStreetMap-Kacheln. Einstieg: `apps/web/src/main.tsx`, Konfiguration aus `VITE_SUPABASE_URL` und `VITE_SUPABASE_ANON_KEY`.
+- **Auth:** `lib/auth.ts` kapselt Registrierung (`signUp` mit `display_name`), Anmeldung, Passwort-Reset, Passwortänderung und Abmeldung. `hooks/useAuthUser.ts` beobachtet die Sitzung; `hooks/usePasswordRecovery.ts` erkennt den Reset-Link und `App.tsx` zeigt dann `ResetPasswordView`.
+- **Daten:** `hooks/useSquadDirectory.ts` lädt eigenes Profil → Squads → Profile → Standorte, abonniert Realtime-Ereignisse (entprellt 300 ms) und lädt alle 60 Sekunden nach (mit kurzen Wiederholungen, falls das Profil direkt nach der Registrierung noch fehlt). Statusauflösung und Distanz in `lib/domain.ts` sind identisch zu den Apps. Keine Standort-Schreibzugriffe.
+- **Schreiben:** `lib/squads.ts` ruft nur `create_squad` und `join_squad` auf. Es gibt keine Konto-Löschung, kein Verlassen und kein Umbenennen im Web.
 - **Karte:** `components/MapPanel.tsx` erstellt die Leaflet-Karte einmal, pflegt Marker als `divIcon` mit Initialen, Status-Punkt und Puls-Ring bei Update < 2 Min., passt den Ausschnitt pro Squad einmalig an und zentriert auf ein ausgewähltes Mitglied. Kacheln werden per CSS-Filter monochrom (hell) bzw. invertiert (dunkel) dargestellt.
-- **UI:** `AuthView` (Anmelden/Registrieren/Passwort-Reset), `Dashboard` (Kopfzeile, Seitenpanel mit Squad-Auswahl, Invite-Code-Kopieren, Mitgliederliste, Formulare) und `ConfigMissing` (Einrichtungsseite, wenn `apiKey`/`appId` fehlen). Standort-Teilen ist in der UI deutlich als App-Funktion markiert; der Browser fragt nie nach dem Standort.
-- **Hosting:** `apps/web/firebase.json` (SPA-Rewrite, `predeploy: npm run build`) und `apps/web/.firebaserc` mit `squadspot-67`.
+- **UI:** `AuthView` (Anmelden/Registrieren/Passwort-Reset), `ResetPasswordView` (Neues Passwort), `Dashboard` (Kopfzeile, Seitenpanel mit Squad-Auswahl, Invite-Code-Kopieren, Mitgliederliste, Formulare) und `ConfigMissing` (Einrichtungsseite, wenn URL/Key fehlen). Standort-Teilen ist in der UI deutlich als App-Funktion markiert; der Browser fragt nie nach dem Standort.
+- **Hosting:** GitHub Pages über `.github/workflows/web-ci.yml`; relative Asset-Pfade (`base: './'`) für Project Sites unter `/squadspot/`.
 
 ## Widget-Snapshot
 
@@ -128,26 +158,26 @@ Beide Widgets zeigen denselben Snapshot-Inhalt:
 - bis zu 4 Mitglieder: `uid`, `displayName`, `initials`, `distanceMeters` (optional), `updatedAt` (optional), `batteryLevel` (optional), `isCharging`, `status` (`live` | `stale` | `paused`)
 - `generatedAt`
 
-Aktualisierung: Android DataStore-JSON, iOS App-Group-UserDefaults-JSON (Millisekunden-Zeitstempel). Der Snapshot enthält nur Daten, die dem Nutzer ohnehin sichtbar sind, und wird nur aus Firestore-Daten des angemeldeten Nutzers gebaut.
+Aktualisierung: Android DataStore-JSON, iOS App-Group-UserDefaults-JSON (Millisekunden-Zeitstempel). Der Snapshot enthält nur Daten, die dem Nutzer ohnehin sichtbar sind, und wird nur aus Supabase-Daten des angemeldeten Nutzers gebaut.
 
-## Push (FCM)
+## Hinweise (lokal statt Push)
 
-Die Clients registrieren FCM-Tokens in `users/{uid}.fcmTokens` und entfernen sie beim Abmelden. Android liest den aktuellen Token nach Login und beim Start mit Anmeldung (`AuthRepository.syncCurrentFcmToken`) und empfängt Nachrichten in `SquadFcmService`; iOS erledigt Registrierung, Token-Sync, Vordergrund-Banner und Taps in `PushNotificationManager`. Der Sender liegt in `shared/firestore/functions`:
+FCM und APNs sind entfernt. Die Clients erkennen Änderungen am eigenen Verzeichnis (Realtime + Reload) und zeigen lokale Benachrichtigungen:
 
-- **`notifySquadMemberJoined`** (Firestore-Trigger auf `squads/{squadId}`): Meldet neue Mitglieder an die bisherigen Mitglieder und räumt `alertState` für ausgetretene Mitglieder auf.
-- **`cleanupSquadAlertState`** (Firestore-Trigger auf Delete von `squads/{squadId}`): löscht `alertState`-Dokumente des Squads.
-- **`notifyStaleLocations`** (Zeitplan alle 15 Minuten): Prüft aktiv teilende Mitglieder; ist `locations/{uid}.updatedAt` älter als 10 Minuten, erhalten die übrigen Mitglieder einmal pro Stale-Phase einen Hinweis. Der Zustand wird in `alertState/{squadId}_{memberUid}` gehalten (nur Admin SDK, für Clients gesperrt).
-- **`sendSquadInvite`** (Callable): Angemeldete Squad-Mitglieder können eine E-Mail-Adresse einladen; die Antwort ist immer `{ ok: true }`.
+- **Neues Mitglied:** erscheint ein neuer `uid` in einem Squad, den der Client nicht selbst ausgelöst hat (eigener Beitritt wird nicht gemeldet).
+- **Standort veraltet:** ein aktiv teilendes Mitglied hat länger als 10 Minuten keinen Standort aktualisiert; einmal pro Stale-Phase je Mitglied und Squad. Die Deduplizierung liegt im Speicher/lokalen Zustand des Clients.
+- **Deep Link:** Ein Tipp auf eine lokale Benachrichtigung öffnet `squadspot://squad/{squadId}` wie beim Widget.
 
-Nachrichten werden als Notification + Data gesendet (Titel/Text für die Systemanzeige, dazu String-Daten mit `type`, `squadId`, `title`, `body`; keine Koordinaten). Android zeigt System-Nachrichten im Kanal `squadspot_updates` mit `ic_stat_location` (Manifest-Metadaten, Kanalanlage in `SquadSpotApp`); Taps öffnen `MainActivity` per URI bzw. `squadId`-Extra. iOS zeigt Vordergrund-Nachrichten als Banner und öffnet beim Tap das Squad. Ungültige Tokens entfernt der Sender automatisch. Der Datenvertrag steht in `shared/firestore/SCHEMA.md`.
+Payloads enthalten keine Koordinaten und verlassen das Gerät nicht. Android zeigt Hinweise, solange der Prozess bzw. der Foreground-Service läuft; iOS nur bei aktiver App.
 
-## Firestore-Zugriffsmuster und Grenzen
+## Betrieb, Grenzen und Sicherheit
 
-- **Zugriff nur per ID:** `getDocument`/Listener auf `users/{uid}`, `squads/{code}`, `locations/{uid}`. Keine `where`-Abfragen, keine zusammengesetzten Indexe.
-- **Regelprüfungen:** Profilfelder und Typen, monotone Zeitstempel (Toleranz ±5 s), Standort-Schema, Squad-Übergänge, `getAfter()` für Batches.
-- **Schreiblast:** Ein bewegter Client schreibt höchstens etwa alle 10–15 Sekunden. Firestore empfiehlt maximal etwa eine Schreiboperation pro Sekunde pro Dokument; das wird eingehalten.
-- **TTL:** `expiresAt` ist als TTL-Feld vorgesehen und wird einmalig im Projekt aktiviert. Die Sichtbarkeit hängt nicht vom TTL-Job ab.
-- **Fehlerverhalten:** Standort-Uploads und Widget-Refreshes sind „best effort“ und werden beim nächsten Fix bzw. Timer wiederholt. Auth- und Squad-Aktionen zeigen deutsche Fehlermeldungen und blockieren Doppelklicks über einen Pending-Zustand. Ein fehlgeschlagener Upload hinterlässt kein als „live“ markiertes altes Dokument, weil der Status zusätzlich aus `updatedAt` berechnet wird.
+- **SQL-Tests:** `shared/supabase/tests/run-tests.mjs` führt die Migration in PGlite aus und prüft 75 Fälle (Trigger, Grants, RLS, RPCs, Limits, Owner-Übergabe, Kontolöschung, Idempotenz).
+- **Schreiblast:** Ein bewegter Client ruft `publish_location` etwa alle 10–15 Sekunden auf. Das ist ein einzelnes Upsert pro Nutzer; die RLS-Abfragen betreffen nur die eigene Squad-Blase.
+- **Aufräumen:** `expires_at` blendet Standorte nach 24 Stunden sofort aus (RLS). Ein optionaler pg_cron-Job (in der Migration eingerichtet, falls pg_cron verfügbar ist) löscht abgelaufene Zeilen danach.
+- **Free-Tarif:** Supabase pausiert Projekte nach 7 Tagen ohne Datenbankanfrage. `.github/workflows/keepalive.yml` sendet täglich einen leichten `profiles`-Select mit dem anon key (RLS liefert 0 Zeilen, HTTP 200). Ein pausiertes Projekt lässt sich im Dashboard kostenlos wiederherstellen. Free-Projekte haben keine Backups.
+- **Rate-Limits:** Supabase Auth hat eigene Grenzen (Registrierung, Passwort-Reset, E-Mail-Versand). Der mitgelieferte Test-Mailversand ist stark begrenzt; für zuverlässige Passwort-Reset-Mails kann ein eigener SMTP-Anbieter hinterlegt werden.
+- **Fehlerverhalten:** Standort-Uploads und Widget-Refreshes sind „best effort“ und werden beim nächsten Fix bzw. Timer wiederholt. Auth- und Squad-Aktionen zeigen deutsche Fehlermeldungen und blockieren Doppelklicks über einen Pending-Zustand. Ein fehlgeschlagener Upload hinterlässt kein als „live“ markiertes altes Dokument, weil der Status zusätzlich aus `updated_at` berechnet wird.
 
 ## Designsystem
 

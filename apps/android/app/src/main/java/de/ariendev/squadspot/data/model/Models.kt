@@ -26,7 +26,6 @@ data class UserProfile(
     val displayName: String,
     val initials: String,
     val email: String,
-    val fcmTokens: List<String> = emptyList(),
     val sharingMode: SharingMode = SharingMode.LIVE,
     val sharingPrecision: SharingPrecision = SharingPrecision.PRECISE,
     val sharingPausedUntil: Long? = null,

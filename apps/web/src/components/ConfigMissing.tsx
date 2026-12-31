@@ -1,9 +1,7 @@
-import { DEFAULT_PROJECT_ID } from '../lib/config';
 import { BrandMark } from './BrandMark';
 
-/** First-run screen when apps/web/.env.local has no web app credentials yet. */
+/** First-run screen when apps/web/.env.local has no Supabase credentials yet. */
 export function ConfigMissing() {
-  const consoleUrl = `https://console.firebase.google.com/project/${DEFAULT_PROJECT_ID}/settings/general`;
   return (
     <main className="config-page">
       <div className="config-inner">
@@ -13,36 +11,31 @@ export function ConfigMissing() {
           <h1 className="display">
             Noch nicht mit
             <br />
-            Firebase verbunden.
+            Supabase verbunden.
           </h1>
           <p className="lead">
-            Die Web-App ist für das Projekt <strong>{DEFAULT_PROJECT_ID}</strong> vorbereitet. Es
-            fehlen nur zwei Werte aus der Firebase Console.
+            Die Web-App braucht zwei Werte aus deinem kostenlosen Supabase-Projekt. Keine
+            Kreditkarte nötig.
           </p>
         </header>
 
         <section className="glass config-card" aria-label="Einrichtung">
           <ol className="config-steps">
             <li>
-              Öffne die{' '}
-              <a href={consoleUrl} target="_blank" rel="noreferrer">
-                Firebase Console → Projekteinstellungen → Allgemein
+              Öffne das{' '}
+              <a href="https://supabase.com/dashboard" target="_blank" rel="noreferrer">
+                Supabase Dashboard
               </a>{' '}
-              und lege unter <strong>Deine Apps → App hinzufügen → Web</strong> die App
-              „SquadSpot Web“ an, falls sie noch nicht existiert.
+              und wähle dein Projekt (oder lege ein kostenloses Projekt an).
             </li>
             <li>
-              Kopiere aus der Web-App-Konfiguration die Werte <code>apiKey</code> und{' '}
-              <code>appId</code>.
+              Gehe zu <strong>Project Settings → API</strong> und kopiere die{' '}
+              <strong>Project URL</strong> und den <strong>anon public key</strong>.
             </li>
             <li>
               Lege <code>apps/web/.env.local</code> an (Vorlage: <code>.env.example</code>) und
-              trage die Werte ein:
-              <pre className="code-block">{`VITE_FIREBASE_API_KEY=…\nVITE_FIREBASE_APP_ID=…`}</pre>
-              <span className="config-inline-note">
-                Projekt-ID <code>{DEFAULT_PROJECT_ID}</code>, Auth-Domain und die übrigen Werte
-                sind bereits voreingestellt.
-              </span>
+              trage beide Werte ein:
+              <pre className="code-block">{`VITE_SUPABASE_URL=https://dein-projekt.supabase.co\nVITE_SUPABASE_ANON_KEY=dein_anon_key`}</pre>
             </li>
             <li>
               Starte die App neu (<code>npm run dev</code>) oder baue sie (<code>npm run build</code>
@@ -50,10 +43,9 @@ export function ConfigMissing() {
             </li>
           </ol>
           <p className="config-note">
-            Voraussetzungen im Firebase-Projekt: Unter <strong>Authentication</strong> ist{' '}
-            <strong>E-Mail/Passwort</strong> aktiviert und die Firestore-Regeln aus{' '}
-            <code>shared/firestore</code> sind deployt. Die vollständige Anleitung steht in{' '}
-            <code>docs/FIREBASE_SETUP.md</code>.
+            Auf GitHub Pages kommen die Werte aus den Repository-Variablen{' '}
+            <code>SUPABASE_URL</code> und <code>SUPABASE_ANON_KEY</code>. Die vollständige
+            Anleitung steht in <code>docs/SUPABASE_SETUP.md</code>.
           </p>
         </section>
       </div>

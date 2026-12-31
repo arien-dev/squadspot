@@ -1,0 +1,40 @@
+name: Supabase CI
+
+on:
+  push:
+    paths:
+      - "shared/supabase/**"
+      - ".github/workflows/supabase-ci.yml"
+  pull_request:
+    paths:
+      - "shared/supabase/**"
+      - ".github/workflows/supabase-ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: supabase-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: SQL migration tests (PGlite)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: shared/supabase/tests
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: shared/supabase/tests/package-lock.json
+
+      - name: Install test dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run schema, RLS and RPC tests
+        run: npm test

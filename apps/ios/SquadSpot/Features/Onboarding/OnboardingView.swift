@@ -86,7 +86,7 @@ struct OnboardingView: View {
                         PermissionStep(
                             number: "3",
                             title: "Benachrichtigungen",
-                            description: "Für den dezenten Hinweis zum Teilen und Squad-Updates.",
+                            description: "Für lokale Hinweise zu Squad-Updates, solange die App läuft.",
                             granted: notificationsGranted,
                             buttonTitle: notificationsGranted ? "Erteilt" : "Erlauben",
                             buttonEnabled: !notificationsGranted,
@@ -101,7 +101,6 @@ struct OnboardingView: View {
 
                 Spacer().frame(height: 24)
                 SquadPrimaryButton(title: "Weiter", action: {
-                    container.pushManager.syncTokenIfPossible()
                     container.trackingCoordinator.permissionsChanged()
                     container.sharedStore.onboardingCompleted = true
                 })
@@ -125,7 +124,6 @@ struct OnboardingView: View {
         .background(SquadTheme.background(scheme).ignoresSafeArea())
         .task {
             notificationsGranted = await container.pushManager.notificationAuthorizationGranted()
-            container.pushManager.syncTokenIfPossible()
             container.trackingCoordinator.permissionsChanged()
         }
     }

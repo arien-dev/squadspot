@@ -10,11 +10,10 @@ import {
   type Squad,
 } from '../lib/domain';
 import { errorMessage } from '../lib/errors';
-import { createSquad, joinSquad } from '../lib/firestore';
+import { createSquad, joinSquad } from '../lib/squads';
 import { ErrorBanner, InfoBanner, Spinner } from './Feedback';
 
 interface SquadPanelProps {
-  uid: string;
   squads: Squad[];
   activeSquad: Squad | null;
   members: MemberSnapshot[];
@@ -58,7 +57,6 @@ function memberSubtitle(member: MemberSnapshot, now: number): string {
 }
 
 export function SquadPanel({
-  uid,
   squads,
   activeSquad,
   members,
@@ -224,18 +222,12 @@ export function SquadPanel({
         </>
       )}
 
-      <SquadForms uid={uid} onSelected={onSquadSelected} />
+      <SquadForms onSelected={onSquadSelected} />
     </>
   );
 }
 
-function SquadForms({
-  uid,
-  onSelected,
-}: {
-  uid: string;
-  onSelected: (squadId: string) => void;
-}) {
+function SquadForms({ onSelected }: { onSelected: (squadId: string) => void }) {
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [pending, setPending] = useState<'create' | 'join' | null>(null);
@@ -255,7 +247,7 @@ function SquadForms({
     setError(null);
     setInfo(null);
     try {
-      const squad = await createSquad(uid, trimmed);
+      const squad = await createSquad(trimmed);
       setName('');
       setInfo(`Squad „${squad.name}“ erstellt. Teile den Code ${squad.inviteCode}.`);
       onSelected(squad.squadId);
@@ -279,7 +271,7 @@ function SquadForms({
     setError(null);
     setInfo(null);
     try {
-      const squad = await joinSquad(uid, normalized);
+      const squad = await joinSquad(normalized);
       setCode('');
       setInfo(`Du bist Squad „${squad.name}“ beigetreten.`);
       onSelected(squad.squadId);

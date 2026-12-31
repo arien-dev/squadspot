@@ -1,10 +1,9 @@
 package de.ariendev.squadspot.data.repository
 
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.messaging.FirebaseMessaging
 import de.ariendev.squadspot.data.remote.AuthDataSource
-import de.ariendev.squadspot.data.remote.FirestorePaths
-import kotlinx.coroutines.tasks.await
+import de.ariendev.squadspot.data.remote.UserFacingException
+import io.github.jan.supabase.auth.exception.AuthRestException
+import io.github.jan.supabase.exceptions.RestException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -12,7 +11,6 @@ import javax.inject.Singleton
 class AuthRepository @Inject constructor(
     private val auth: AuthDataSource,
     private val squadRepository: SquadRepository,
-    private val firestore: FirebaseFirestore,
     private val localPreferences: LocalPreferences,
     private val widgetRefresher: WidgetRefresher,
 ) {
@@ -21,9 +19,8 @@ class AuthRepository @Inject constructor(
     fun observeProfile(uid: String) = squadRepository.profileFlow(uid)
 
     suspend fun signIn(email: String, password: String) {
-        auth.signIn(email.trim().lowercase(), password)
-        syncCurrentFcmToken()
-        widgetRefresher.refresh()
+        auth.signIn(normalizeEmail(email), password)
+        runCatching { widgetRefresher.refresh() }
     }
 
     suspend fun register(displayName: String, email: String, password: String) {
@@ -31,64 +28,61 @@ class AuthRepository @Inject constructor(
         require(name.length in 2..60) { "Der Anzeigename muss zwischen 2 und 60 Zeichen lang sein." }
         require(password.length >= 8) { "Das Passwort braucht mindestens 8 Zeichen." }
 
-        val user = auth.createUser(email.trim().lowercase(), password)
-        val uid = user.uid
-        val profileEmail = user.email ?: email.trim().lowercase()
-        try {
-            firestore.collection(FirestorePaths.USERS)
-                .document(uid)
-                .set(squadRepository.newProfileFields(uid, name, profileEmail))
-                .await()
-        } catch (error: Throwable) {
-            // Do not leave a half-created Auth account without a profile.
-            runCatching { auth.deleteCurrentUser() }
-            throw error
+        val unconfirmedUser = auth.signUp(normalizeEmail(email), password, name)
+        if (unconfirmedUser != null) {
+            if (unconfirmedUser.identities?.isEmpty() == true) {
+                throw UserFacingException("Diese E-Mail-Adresse wird bereits verwendet.")
+            }
+            throw UserFacingException(
+                "Konto erstellt. Bestätige die E-Mail-Adresse oder deaktiviere die E-Mail-Bestätigung in Supabase.",
+            )
         }
-        syncCurrentFcmToken()
-        widgetRefresher.refresh()
+        // The profile row is created by the database trigger during sign-up,
+        // so the realtime directory is ready by the time the session exists.
+        runCatching { widgetRefresher.refresh() }
     }
 
     suspend fun sendPasswordReset(email: String) {
-        auth.sendPasswordReset(email.trim().lowercase())
-    }
-
-    suspend fun syncFcmToken(token: String) {
-        squadRepository.syncFcmToken(token)
-    }
-
-    /**
-     * Reads the current FCM registration token and stores it on the signed-in
-     * profile. FirebaseMessaging only calls onNewToken when the token changes,
-     * so this also runs after login and whenever the app starts signed in.
-     */
-    suspend fun syncCurrentFcmToken() {
-        if (auth.currentUid == null) return
-        val token = runCatching { FirebaseMessaging.getInstance().token.await() }.getOrNull() ?: return
-        runCatching { squadRepository.syncFcmToken(token) }
+        auth.sendPasswordReset(normalizeEmail(email))
     }
 
     suspend fun signOut() {
-        runCatching { squadRepository.removeStoredFcmToken() }
         auth.signOut()
         runCatching { widgetRefresher.refresh() }
     }
 
     /**
-     * Re-authenticates first so the final Auth deletion is unlikely to fail
-     * after Firestore cleanup. Order: squads -> account doc -> location ->
-     * profile -> Auth user.
+     * Deletes the account: (1) re-authenticate with the password so a typo
+     * cannot delete the account, (2) call the delete_my_account RPC which
+     * leaves all squads (with owner transfer), removes profile and location,
+     * and deletes the auth user, (3) clear all local state.
      */
     suspend fun deleteAccount(password: String) {
         require(password.isNotEmpty()) { "Bitte gib dein Passwort ein." }
-        val uid = auth.requireUid()
-        auth.reauthenticate(password)
+        auth.requireUid()
+        val email = auth.currentEmail
+            ?: throw UserFacingException("Das Konto hat keine E-Mail-Adresse.")
 
-        squadRepository.leaveAllSquads()
-        squadRepository.clearTokensAndSquadsForDeletion()
-        runCatching { firestore.collection(FirestorePaths.LOCATIONS).document(uid).delete().await() }
-        firestore.collection(FirestorePaths.USERS).document(uid).delete().await()
-        auth.deleteCurrentUser()
+        try {
+            auth.signIn(email, password)
+        } catch (error: RestException) {
+            if (error is AuthRestException && error.error == "invalid_credentials") {
+                throw UserFacingException("Das Passwort ist falsch.")
+            }
+            throw error
+        }
+
+        try {
+            squadRepository.deleteAccount()
+        } catch (error: RestException) {
+            // 401 means the auth user is already gone; everything else is a real error.
+            if (error.statusCode != 401) throw error
+        }
+
+        auth.signOut()
         localPreferences.clearUserData()
         runCatching { widgetRefresher.refresh() }
     }
+
+    private fun normalizeEmail(email: String): String = email.trim().lowercase()
 }

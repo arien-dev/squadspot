@@ -81,7 +81,6 @@ export function Dashboard({ uid, email }: { uid: string; email: string | null })
               )}
               {profile && (
                 <SquadPanel
-                  uid={uid}
                   squads={squads}
                   activeSquad={activeSquad}
                   members={members}

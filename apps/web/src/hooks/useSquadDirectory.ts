@@ -1,8 +1,5 @@
-import { onSnapshot } from 'firebase/firestore';
 import { useEffect, useMemo, useState } from 'react';
-import { doc } from 'firebase/firestore';
 import {
-  isSharingActive,
   mapLocation,
   mapSquad,
   mapUser,
@@ -11,8 +8,7 @@ import {
   type UserProfile,
 } from '../lib/domain';
 import { errorMessage } from '../lib/errors';
-import { auth, db } from '../lib/firebase';
-import { ensureUserProfile } from '../lib/firestore';
+import { supabase } from '../lib/supabase';
 
 export interface SquadDirectoryState {
   profile: UserProfile | null;
@@ -25,11 +21,22 @@ export interface SquadDirectoryState {
 }
 
 const TICK_MS = 30_000;
+const RELOAD_DEBOUNCE_MS = 300;
+const FALLBACK_RELOAD_MS = 60_000;
+const PROFILE_RETRY_MS = 1_500;
+const PROFILE_RETRY_LIMIT = 4;
+
+type Row = Record<string, unknown>;
+
+function rowsOf(value: unknown): Row[] {
+  return Array.isArray(value) ? (value as Row[]) : [];
+}
 
 /**
- * Real-time data source for the signed-in user. Every document is fetched by
- * ID; there are no collection queries, so the Firestore rules can validate
- * each request. Mirrors SquadDirectory (iOS) and SquadRepository (Android).
+ * Real-time data source for the signed-in user. Loads own profile, squads,
+ * member profiles and visible locations (row level security filters rows the
+ * user may not see) and reloads when Supabase Realtime reports a change.
+ * Mirrors SquadDirectory (iOS) and SquadRepository (Android).
  */
 export function useSquadDirectory(uid: string): SquadDirectoryState {
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -47,197 +54,163 @@ export function useSquadDirectory(uid: string): SquadDirectoryState {
     return () => window.clearInterval(timer);
   }, []);
 
-  // Own profile listener; creates the profile once if the account has none yet.
   useEffect(() => {
+    let cancelled = false;
+    let profileAttempts = 0;
+    let reloadTimer: number | null = null;
+    let reloadInFlight = false;
+    let reloadQueued = false;
+
     setProfile(null);
     setProfileLoaded(false);
     setError(null);
     setSquadsById({});
     setMemberUsers({});
     setMemberLocations({});
-    let bootstrapAttempted = false;
 
-    const unsubscribe = onSnapshot(
-      doc(db, 'users', uid),
-      (snapshot) => {
-        setProfileLoaded(true);
-        if (snapshot.exists()) {
-          setProfile(mapUser(snapshot.id, snapshot.data()));
+    const scheduleReload = (delay: number = RELOAD_DEBOUNCE_MS) => {
+      if (cancelled || reloadTimer !== null) return;
+      reloadTimer = window.setTimeout(() => {
+        reloadTimer = null;
+        void load();
+      }, delay);
+    };
+
+    async function load(): Promise<void> {
+      if (cancelled) return;
+      // Events that arrive during a reload trigger exactly one follow-up reload.
+      if (reloadInFlight) {
+        reloadQueued = true;
+        return;
+      }
+      reloadInFlight = true;
+      try {
+        const { data: profileData, error: profileError } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', uid)
+          .maybeSingle();
+        if (profileError) throw profileError;
+        if (cancelled) return;
+
+        if (!profileData) {
+          // The sign-up trigger normally creates the profile synchronously.
+          // Retry briefly before surfacing an error.
+          profileAttempts += 1;
+          if (profileAttempts < PROFILE_RETRY_LIMIT) {
+            setProfileLoaded(false);
+            scheduleReload(PROFILE_RETRY_MS);
+          } else {
+            setProfileLoaded(true);
+            setProfile(null);
+            setError('Dein Profil konnte nicht geladen werden. Bitte melde dich neu an.');
+          }
           return;
         }
-        setProfile(null);
-        if (!bootstrapAttempted) {
-          bootstrapAttempted = true;
-          const current = auth.currentUser;
-          if (current && current.uid === uid) {
-            ensureUserProfile(current).catch((cause) => setError(errorMessage(cause)));
-          }
-        }
-      },
-      (cause) => {
+
+        profileAttempts = 0;
+        const ownProfile = mapUser(uid, profileData as Row);
+        setProfile(ownProfile);
         setProfileLoaded(true);
-        setError(errorMessage(cause));
-      },
-    );
-    return () => unsubscribe();
-  }, [uid]);
 
-  // Squads listed in the own profile.
-  const activeSquadKey = (profile?.activeSquadIds ?? []).join('|');
-  useEffect(() => {
-    const ids = activeSquadKey ? activeSquadKey.split('|') : [];
-    const wanted = new Set(ids);
+        const activeIds = ownProfile.activeSquadIds;
+        if (activeIds.length === 0) {
+          setSquadsById({});
+          setMemberUsers({ [uid]: ownProfile });
+          setMemberLocations({});
+          setError(null);
+          return;
+        }
 
-    setSquadsById((previous) => {
-      const entries = Object.entries(previous);
-      if (entries.every(([id]) => wanted.has(id))) return previous;
-      const next: Record<string, Squad> = {};
-      for (const [id, squad] of entries) {
-        if (wanted.has(id)) next[id] = squad;
+        const { data: squadsData, error: squadsError } = await supabase
+          .from('squads')
+          .select('*')
+          .in('id', activeIds);
+        if (squadsError) throw squadsError;
+        if (cancelled) return;
+
+        const squads = rowsOf(squadsData)
+          .map((row) => mapSquad(String(row.id ?? ''), row))
+          .filter((squad) => squad.squadId.length > 0);
+        const memberUids = Array.from(
+          new Set([uid, ...squads.flatMap((squad) => squad.memberUids)]),
+        ).sort();
+
+        const [profilesResult, locationsResult] = await Promise.all([
+          supabase.from('profiles').select('*').in('id', memberUids),
+          supabase.from('locations').select('*').in('uid', memberUids),
+        ]);
+        if (profilesResult.error) throw profilesResult.error;
+        if (locationsResult.error) throw locationsResult.error;
+        if (cancelled) return;
+
+        const nextUsers: Record<string, UserProfile | undefined> = { [uid]: ownProfile };
+        for (const row of rowsOf(profilesResult.data)) {
+          const memberUid = String(row.id);
+          nextUsers[memberUid] = mapUser(memberUid, row);
+        }
+
+        const nextLocations: Record<string, LocationFix | null | undefined> = {};
+        for (const row of rowsOf(locationsResult.data)) {
+          const memberUid = String(row.uid);
+          nextLocations[memberUid] = mapLocation(memberUid, row);
+        }
+
+        const nextSquads: Record<string, Squad> = {};
+        for (const squad of squads) nextSquads[squad.squadId] = squad;
+
+        setSquadsById(nextSquads);
+        setMemberUsers(nextUsers);
+        setMemberLocations(nextLocations);
+        setError(null);
+      } catch (cause) {
+        if (!cancelled) {
+          setProfileLoaded(true);
+          setError(errorMessage(cause));
+        }
+      } finally {
+        reloadInFlight = false;
+        if (reloadQueued && !cancelled) {
+          reloadQueued = false;
+          scheduleReload(0);
+        }
       }
-      return next;
-    });
+    }
 
-    if (ids.length === 0) return;
-    const unsubscribes = ids.map((squadId) =>
-      onSnapshot(
-        doc(db, 'squads', squadId),
-        (snapshot) => {
-          setSquadsById((previous) => {
-            const next = { ...previous };
-            if (snapshot.exists()) {
-              next[squadId] = mapSquad(snapshot.id, snapshot.data());
-            } else {
-              delete next[squadId];
-            }
-            return next;
-          });
-        },
-        () => {
-          // A squad that was just left can be unreadable. Drop it locally; the
-          // profile listener decides which IDs are still active.
-          setSquadsById((previous) => {
-            const next = { ...previous };
-            delete next[squadId];
-            return next;
-          });
-        },
-      ),
+    void load();
+    const fallback = window.setInterval(() => {
+      void load();
+    }, FALLBACK_RELOAD_MS);
+
+    // Realtime only signals "something changed"; the reload queries above
+    // remain the source of truth. RLS limits events to rows we may read.
+    const channel = supabase.channel(
+      `squadspot-directory:${uid}:${Math.random().toString(36).slice(2)}`,
     );
+    channel.on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () =>
+      scheduleReload(),
+    );
+    channel.on('postgres_changes', { event: '*', schema: 'public', table: 'squads' }, () =>
+      scheduleReload(),
+    );
+    channel.on('postgres_changes', { event: '*', schema: 'public', table: 'locations' }, () =>
+      scheduleReload(),
+    );
+    channel.subscribe();
+
     return () => {
-      for (const unsubscribe of unsubscribes) unsubscribe();
+      cancelled = true;
+      if (reloadTimer !== null) window.clearTimeout(reloadTimer);
+      window.clearInterval(fallback);
+      void supabase.removeChannel(channel);
     };
-  }, [activeSquadKey]);
+  }, [uid]);
 
   const squads = useMemo(() => {
     return Object.values(squadsById).sort((left, right) =>
       left.name.localeCompare(right.name, 'de', { sensitivity: 'base' }),
     );
   }, [squadsById]);
-
-  // Profiles of all members in the visible squads.
-  const memberUids = useMemo(
-    () => Array.from(new Set(squads.flatMap((squad) => squad.memberUids))).sort(),
-    [squads],
-  );
-  const memberKey = memberUids.join('|');
-  useEffect(() => {
-    const ids = memberKey ? memberKey.split('|') : [];
-    const wanted = new Set(ids);
-    setMemberUsers((previous) => {
-      const keys = Object.keys(previous);
-      if (keys.every((key) => wanted.has(key))) return previous;
-      const next: Record<string, UserProfile | undefined> = {};
-      for (const key of keys) {
-        if (wanted.has(key)) next[key] = previous[key];
-      }
-      return next;
-    });
-    if (ids.length === 0) return;
-    const unsubscribes = ids.map((memberUid) =>
-      onSnapshot(
-        doc(db, 'users', memberUid),
-        (snapshot) => {
-          setMemberUsers((previous) => {
-            const next = { ...previous };
-            if (snapshot.exists()) {
-              next[memberUid] = mapUser(snapshot.id, snapshot.data());
-            } else {
-              delete next[memberUid];
-            }
-            return next;
-          });
-        },
-        () => {
-          setMemberUsers((previous) => {
-            const next = { ...previous };
-            delete next[memberUid];
-            return next;
-          });
-        },
-      ),
-    );
-    return () => {
-      for (const unsubscribe of unsubscribes) unsubscribe();
-    };
-  }, [memberKey]);
-
-  // Locations are only readable while the member shares actively (or for the
-  // own document). Paused members are skipped; the status becomes "paused".
-  const locationPlan = useMemo(() => {
-    return memberUids
-      .map((memberUid) => {
-        const user = memberUsers[memberUid];
-        const active = memberUid === uid || (user ? isSharingActive(user, now) : false);
-        return `${memberUid}:${active ? '1' : '0'}`;
-      })
-      .join('|');
-  }, [memberUids, memberUsers, now, uid]);
-
-  useEffect(() => {
-    const plan = locationPlan
-      ? locationPlan.split('|').map((entry) => {
-          const separator = entry.lastIndexOf(':');
-          return {
-            uid: entry.slice(0, separator),
-            active: entry.slice(separator + 1) === '1',
-          };
-        })
-      : [];
-    const activeIds = new Set(plan.filter((item) => item.active).map((item) => item.uid));
-
-    setMemberLocations((previous) => {
-      const keys = Object.keys(previous);
-      if (keys.every((key) => activeIds.has(key))) return previous;
-      const next: Record<string, LocationFix | null | undefined> = {};
-      for (const key of keys) {
-        if (activeIds.has(key)) next[key] = previous[key];
-      }
-      return next;
-    });
-
-    const targets = plan.filter((item) => item.active);
-    if (targets.length === 0) return;
-    const unsubscribes = targets.map(({ uid: memberUid }) =>
-      onSnapshot(
-        doc(db, 'locations', memberUid),
-        (snapshot) => {
-          setMemberLocations((previous) => ({
-            ...previous,
-            [memberUid]: snapshot.exists() ? mapLocation(snapshot.id, snapshot.data()) : null,
-          }));
-        },
-        () => {
-          // Rules hide a member's location while paused or expired. Show the
-          // status from the profile instead of surfacing an error.
-          setMemberLocations((previous) => ({ ...previous, [memberUid]: null }));
-        },
-      ),
-    );
-    return () => {
-      for (const unsubscribe of unsubscribes) unsubscribe();
-    };
-  }, [locationPlan]);
 
   return {
     profile,

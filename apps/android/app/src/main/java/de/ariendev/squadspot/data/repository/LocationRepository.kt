@@ -8,15 +8,22 @@ import android.os.BatteryManager
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.FusedLocationProviderClient
-import com.google.firebase.firestore.FirebaseFirestore
+import dagger.hilt.android.qualifiers.ApplicationContext
 import de.ariendev.squadspot.data.model.BatteryState
 import de.ariendev.squadspot.data.model.RawLocationReading
 import de.ariendev.squadspot.data.remote.AuthDataSource
-import de.ariendev.squadspot.data.remote.FirestorePaths
-import de.ariendev.squadspot.data.remote.toFirestoreMap
+import de.ariendev.squadspot.data.remote.LocationRow
+import de.ariendev.squadspot.data.remote.ProfileRow
+import de.ariendev.squadspot.data.remote.SupabaseRpc
+import de.ariendev.squadspot.data.remote.SupabaseTables
+import de.ariendev.squadspot.data.remote.UserFacingException
+import de.ariendev.squadspot.data.remote.decodeRows
+import de.ariendev.squadspot.data.remote.toPublishParams
 import de.ariendev.squadspot.data.remote.toUserProfile
 import de.ariendev.squadspot.domain.usecase.BuildLocationFixUseCase
-import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.tasks.await
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -24,23 +31,22 @@ import javax.inject.Singleton
 @Singleton
 class LocationRepository @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val firestore: FirebaseFirestore,
+    private val supabase: SupabaseClient,
     private val auth: AuthDataSource,
     private val fusedLocationClient: FusedLocationProviderClient,
     private val buildLocationFix: BuildLocationFixUseCase,
 ) {
-    private val locations = firestore.collection(FirestorePaths.LOCATIONS)
-    private val users = firestore.collection(FirestorePaths.USERS)
 
     /**
-     * Rounds coordinates for "coarse" profiles, stamps server time and writes
-     * locations/{uid}. Returns false when sharing is paused or the user has no squads.
+     * Rounds coordinates for "coarse" profiles, stamps server time and calls
+     * the publish_location RPC. Returns false when sharing is paused, the
+     * timer is running or the user has no squads (the server removes the old
+     * row in that case).
      */
     suspend fun publishReading(reading: RawLocationReading, now: Long = System.currentTimeMillis()): Boolean {
         val uid = auth.requireUid()
-        val snapshot = users.document(uid).get().await()
-        val profile = snapshot.toUserProfile()
-            ?: throw IllegalStateException("Dein Profil konnte nicht geladen werden.")
+        val profile = fetchOwnProfile(uid)
+            ?: throw UserFacingException("Dein Profil konnte nicht geladen werden.")
         if (profile.isPausedAt(now) || profile.activeSquadIds.isEmpty()) return false
 
         val fix = buildLocationFix(
@@ -49,19 +55,19 @@ class LocationRepository @Inject constructor(
             profile = profile,
             now = now,
         )
-        locations.document(uid).set(fix.toFirestoreMap(now)).await()
-        return true
+        val result = supabase.postgrest.rpc(SupabaseRpc.PUBLISH_LOCATION, fix.toPublishParams())
+        return result.decodeRows<LocationRow>().isNotEmpty()
     }
 
     /**
      * Re-publishes the last fused fix after profile or squad changes. A fix
      * older than two minutes is never uploaded as if it were fresh: in that
-     * case the old document is removed and the tracking service uploads the
-     * next real fix. While paused, the document is always removed.
+     * case the old row is removed and the tracking service uploads the
+     * next real fix. While paused, the row is always removed.
      */
     suspend fun refreshPublishedState(allowStaleLastKnown: Boolean = false): Boolean {
         val uid = auth.currentUid ?: return false
-        val profile = users.document(uid).get().await().toUserProfile() ?: return false
+        val profile = fetchOwnProfile(uid) ?: return false
 
         if (profile.isPausedAt() || profile.activeSquadIds.isEmpty()) {
             deleteOwnLocation()
@@ -84,8 +90,15 @@ class LocationRepository @Inject constructor(
 
     suspend fun deleteOwnLocation() {
         val uid = auth.currentUid ?: return
-        locations.document(uid).delete().await()
+        supabase.from(SupabaseTables.LOCATIONS).delete { filter { eq("uid", uid) } }
     }
+
+    private suspend fun fetchOwnProfile(uid: String) =
+        supabase.from(SupabaseTables.PROFILES)
+            .select { filter { eq("id", uid) } }
+            .decodeRows<ProfileRow>()
+            .firstOrNull()
+            ?.toUserProfile()
 
     private fun readBattery(): BatteryState {
         val batteryManager = context.getSystemService(BatteryManager::class.java)

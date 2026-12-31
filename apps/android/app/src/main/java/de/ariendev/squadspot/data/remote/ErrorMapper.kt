@@ -1,33 +1,73 @@
 package de.ariendev.squadspot.data.remote
 
-import com.google.firebase.FirebaseNetworkException
-import com.google.firebase.auth.FirebaseAuthException
-import com.google.firebase.firestore.FirebaseFirestoreException
+import io.github.jan.supabase.auth.exception.AuthRestException
+import io.github.jan.supabase.auth.exception.AuthSessionMissingException
+import io.github.jan.supabase.exceptions.HttpRequestException
+import io.github.jan.supabase.exceptions.RestException
+import io.ktor.client.plugins.HttpRequestTimeoutException
+import java.io.IOException
+
+/** Exception whose message is already a German message meant for the user. */
+class UserFacingException(message: String) : Exception(message)
+
+private const val DEFAULT_MESSAGE = "Etwas ist schiefgelaufen. Bitte versuche es erneut."
+private const val NETWORK_MESSAGE = "Keine Netzwerkverbindung. Bitte versuche es erneut."
+
+/** German messages raised by the Supabase RPCs (they arrive in RestException.error). */
+private val RPC_MESSAGES = setOf(
+    "Du bist nicht angemeldet.",
+    "Der Squad-Name muss zwischen 1 und 60 Zeichen lang sein.",
+    "Dein Profil konnte nicht geladen werden.",
+    "Du bist bereits in zu vielen Squads.",
+    "Squad konnte nicht erstellt werden.",
+    "Der Invite-Code besteht aus genau 6 Zeichen (A–Z, 0–9).",
+    "Kein Squad mit diesem Code gefunden.",
+    "Dieser Squad ist voll.",
+    "Keine Berechtigung für diesen Squad.",
+    "Ungültige Standortdaten.",
+    "Diese E-Mail-Adresse wird bereits verwendet.",
+    "Konto erstellt. Bestätige die E-Mail-Adresse oder deaktiviere die E-Mail-Bestätigung in Supabase.",
+)
+
+private fun authMessage(code: String?, statusCode: Int): String? = when (code) {
+    "invalid_credentials", "invalid_grant" -> "E-Mail oder Passwort ist falsch."
+    "user_already_exists", "email_exists" -> "Diese E-Mail-Adresse wird bereits verwendet."
+    "weak_password" -> "Das Passwort ist zu schwach. Nutze mindestens 8 Zeichen."
+    "over_request_rate_limit", "over_email_send_rate_limit" -> "Zu viele Versuche. Bitte warte einen Moment."
+    "email_address_invalid", "validation_failed", "email_address_not_authorized" -> "Die E-Mail-Adresse ist ungültig."
+    "email_not_confirmed" -> "Bitte bestätige zuerst deine E-Mail-Adresse."
+    "signup_disabled" -> "Die Registrierung ist in Supabase nicht aktiviert."
+    "user_banned" -> "Dieses Konto wurde gesperrt."
+    "session_not_found", "refresh_token_not_found", "bad_jwt", "no_authorization" -> "Bitte melde dich erneut an."
+    else -> when {
+        statusCode == 429 -> "Zu viele Versuche. Bitte warte einen Moment."
+        statusCode >= 500 -> "Server derzeit nicht erreichbar. Bitte versuche es erneut."
+        else -> null
+    }
+}
 
 fun Throwable.toUserMessage(): String = when (this) {
-    is FirebaseAuthException -> when (errorCode) {
-        "ERROR_INVALID_EMAIL" -> "Die E-Mail-Adresse ist ungültig."
-        "ERROR_WRONG_PASSWORD", "ERROR_INVALID_CREDENTIAL" -> "E-Mail oder Passwort ist falsch."
-        "ERROR_USER_NOT_FOUND" -> "Zu dieser E-Mail gibt es kein Konto."
-        "ERROR_USER_DISABLED" -> "Dieses Konto wurde gesperrt."
-        "ERROR_TOO_MANY_REQUESTS" -> "Zu viele Versuche. Bitte warte einen Moment."
-        "ERROR_EMAIL_ALREADY_IN_USE" -> "Diese E-Mail-Adresse wird bereits verwendet."
-        "ERROR_WEAK_PASSWORD" -> "Das Passwort ist zu schwach. Nutze mindestens 8 Zeichen."
-        "ERROR_REQUIRES_RECENT_LOGIN" -> "Bitte melde dich erneut an, bevor du diese Aktion ausführen kannst."
-        "ERROR_OPERATION_NOT_ALLOWED" -> "E-Mail-Anmeldung ist derzeit nicht aktiviert. Versuche es später nocheimal."
-        "ERROR_NETWORK_REQUEST_FAILED" -> "Keine Netzwerkverbindung. Bitte versuche es erneut."
-        else -> message ?: "Anmeldung fehlgeschlagen."
+    is UserFacingException -> message?.takeIf { it.isNotBlank() } ?: DEFAULT_MESSAGE
+
+    is AuthSessionMissingException -> "Bitte melde dich erneut an."
+
+    is AuthRestException -> authMessage(error, statusCode)
+        ?: "Anmeldung fehlgeschlagen. Bitte versuche es erneut."
+
+    is RestException -> when {
+        error in RPC_MESSAGES -> error
+        error.contains("Keine Berechtigung", ignoreCase = true) -> error
+        error.contains("permission denied", ignoreCase = true) ||
+            error.contains("row-level security", ignoreCase = true) ||
+            statusCode == 403 ->
+            "Keine Berechtigung. Prüfe Squad-Mitgliedschaft und Invite-Code."
+        statusCode == 401 || error.contains("JWT", ignoreCase = true) -> "Bitte melde dich erneut an."
+        statusCode == 429 -> "Zu viele Versuche. Bitte warte einen Moment."
+        statusCode >= 500 -> "Server derzeit nicht erreichbar. Bitte versuche es erneut."
+        else -> DEFAULT_MESSAGE
     }
 
-    is FirebaseFirestoreException -> when (code) {
-        FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-            "Keine Berechtigung. Prüfe Squad-Mitgliedschaft, Invite-Code."
-        FirebaseFirestoreException.Code.UNAVAILABLE -> "Server derzeit nicht erreichbar. Bitte versuche es erneut."
-        FirebaseFirestoreException.Code.UNAUTHENTICATED -> "Bitte melde dich erneut an."
-        FirebaseFirestoreException.Code.NOT_FOUND -> "Nicht gefunden.."
-        else -> message ?: "Anfrage fehlgeschlagen."
-    }
+    is HttpRequestException, is HttpRequestTimeoutException, is IOException -> NETWORK_MESSAGE
 
-    is FirebaseNetworkException -> "Keine Netzwerkverbindung. Bitte versuche es erneut."
-    else -> message ?: "Etwas ist schiefgelaufen. Bitte versuche es erneut."
+    else -> message?.takeIf { it.isNotBlank() } ?: DEFAULT_MESSAGE
 }
