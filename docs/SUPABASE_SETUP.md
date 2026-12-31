@@ -200,7 +200,7 @@ Die iOS-App wird in der CI ohne Signierung gebaut (nur als Kompilierprüfung). U
 | Android: Karte bleibt grau | `MAPS_API_KEY` fehlt oder ist nicht für Paket `de.ariendev.squadspot` + SHA-1 freigegeben. |
 | Standort anderer Mitglieder erscheint nicht | Das Mitglied muss in der Android-/iOS-App „Live“ teilen, einen frischen Standort senden und im selben Squad sein. Die Web-App zeigt keine pausierten Mitglieder als Pin. |
 | Karte/Liste aktualisiert sich verzögert | Realtime ist kostenlos begrenzt; die App lädt spätestens nach 60 Sekunden automatisch neu. |
-| GitHub Pages zeigt 404 | **Settings → Pages → Source: GitHub Actions** prüfen und **Web CI** auf `main` erneut laufen lassen. Die Adresse muss auf `/squadspot/` enden. |
+| GitHub Pages zeigt 404 oder Web CI meldet „GitHub Pages not enabled“ | **Settings → Pages → Source: GitHub Actions** wählen und **Web CI** auf `main` erneut laufen lassen (der Build bleibt grün, bis Pages eingeschaltet ist). Die Adresse muss auf `/squadspot/` enden. |
 | „Supabase Keep-Alive“ ist rot | `SUPABASE_URL`/`SUPABASE_ANON_KEY` fehlen oder sind falsch (HTTP 401). Variablen korrigieren und Workflow neu starten. |
 
 ## Testprotokoll
