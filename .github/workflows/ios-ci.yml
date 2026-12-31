@@ -1,0 +1,88 @@
+name: iOS CI
+
+on:
+  push:
+    paths:
+      - "apps/ios/**"
+      - ".github/workflows/ios-ci.yml"
+  pull_request:
+    paths:
+      - "apps/ios/**"
+      - ".github/workflows/ios-ci.yml"
+
+concurrency:
+  group: ios-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build without code signing
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: apps/ios
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Provide placeholder Firebase config
+        run: cp GoogleService-Info.plist.example SquadSpot/GoogleService-Info.plist
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project SquadSpot.xcodeproj \
+            -scheme SquadSpot
+
+      - name: Build app and widget without signing
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project SquadSpot.xcodeproj \
+            -scheme SquadSpot \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log
+
+      - name: Report build errors as annotation
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import os, re
+
+          log_path = "build.log"
+          if not os.path.exists(log_path):
+              print("::error title=iOS build::Build failed before a log was written. Check the job steps above.")
+              raise SystemExit(0)
+
+          lines = open(log_path, errors="replace").read().splitlines()
+          picked = []
+          seen = set()
+          for index, line in enumerate(lines):
+              if re.search(r"(\berror:|\bfatal error:|xcodebuild: error:|The following build commands failed)", line):
+                  chunk = "\n".join(lines[index:min(index + 2, len(lines))]).strip()
+                  if chunk and chunk not in seen:
+                      seen.add(chunk)
+                      picked.append(chunk)
+
+          text = "\n\n".join(picked[:40]) if picked else "\n".join(lines[-80:])
+          text = text[:7000]
+
+          def escape(value: str) -> str:
+              return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+          print("::error title=iOS build errors::" + escape(text))
+          PY

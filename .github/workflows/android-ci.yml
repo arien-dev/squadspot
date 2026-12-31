@@ -1,0 +1,87 @@
+name: Android CI
+
+on:
+  push:
+    paths:
+      - "apps/android/**"
+      - ".github/workflows/android-ci.yml"
+  pull_request:
+    paths:
+      - "apps/android/**"
+      - ".github/workflows/android-ci.yml"
+
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Unit tests & debug APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Verify preinstalled Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Provide placeholder Firebase config
+        run: cp app/google-services.json.example app/google-services.json
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Unit tests and debug APK
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee build.log
+
+      - name: Report build errors as annotation
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import os, re
+
+          log_path = "build.log"
+          if not os.path.exists(log_path):
+              print("::error title=Android build::Build failed before a log was written. Check the job steps above.")
+              raise SystemExit(0)
+
+          lines = open(log_path, errors="replace").read().splitlines()
+          picked = []
+          for index, line in enumerate(lines):
+              if re.search(r"(^e: |error:|FAILED|Execution failed|What went wrong|Caused by:|tests? completed, \d+ failed)", line):
+                  chunk = "\n".join(lines[max(0, index - 1):min(index + 3, len(lines))]).strip()
+                  if chunk and chunk not in picked:
+                      picked.append(chunk)
+
+          text = "\n\n".join(picked[:40]) if picked else "\n".join(lines[-90:])
+          text = text[:7000]
+
+          def escape(value: str) -> str:
+              return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+          print("::error title=Android build errors::" + escape(text))
+          PY
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: squadspot-android-debug
+          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
