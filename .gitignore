@@ -57,6 +57,8 @@ node_modules/
 firebase-debug.log
 firestore-debug.log
 shared/firestore/functions/lib/
+apps/web/dist/
+dist/
 ui-debug.log
 firebase-debug.*.log
 firestore-debug.*.log

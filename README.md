@@ -1,9 +1,10 @@
 # SquadSpot
 
-SquadSpot ist eine native Live-Standort-App für Android und iOS. Freunde teilen ihren Standort in **Squads** in Echtzeit und behalten ihn über Home-Screen- und Lock-Screen-Widgets im Blick. Beide Apps nutzen denselben Firestore-Datenvertrag, dieselben Security Rules und dieselben Design-Tokens.
+SquadSpot ist eine Live-Standort-App für Android, iOS und Web. Freunde teilen ihren Standort in **Squads** in Echtzeit und behalten ihn über Home-Screen- und Lock-Screen-Widgets im Blick. Alle Clients nutzen denselben Firestore-Datenvertrag, dieselben Security Rules und dieselben Design-Tokens. Standort teilen geht nur in den nativen Apps; die Web-App zeigt die Karte und verwaltet Konten und Squads.
 
 - **Android:** Kotlin, Jetpack Compose, Material 3, Hilt, Coroutines/Flow, Firebase Auth/Firestore/FCM, FusedLocation, Google Maps Compose, Jetpack Glance, DataStore.
 - **iOS:** Swift 5.9+, SwiftUI, `@Observable`/MVVM, async/await, Firebase SPM, MapKit, CoreLocation, WidgetKit, App Groups, XcodeGen.
+- **Web:** React 19, Vite, TypeScript, Firebase JS SDK (Auth/Firestore), Leaflet mit OpenStreetMap-Kacheln. Anmeldung, Squad-Erstellung, Beitritt per Code und Live-Karte unter `apps/web`; Standort teilen geht nur in den Apps.
 - **Backend:** Firestore mit strikten Security Rules, Cloud Functions (TypeScript) als FCM-Sender für Push; Regeln und Funktionen werden automatisiert getestet.
 - **Design:** monochromes Swiss-/Brutalist-Layout mit zurückhaltendem Liquid Glass. Einziger Akzent ist der Live-Punkt (`#00C853` hell / `#00E676` dunkel).
 
@@ -21,6 +22,8 @@ SquadSpot ist eine native Live-Standort-App für Android und iOS. Freunde teilen
 | Deep Link | `squadspot://squad/{squadId}` (Widget, Notification, externer Intent) | `squadspot://squad/{squadId}` (Widget, Benachrichtigung, URL-Scheme) |
 | Icons | Adaptiv + monochrom + Legacy-PNGs, 512-px-Play-Icon | `AppIcon.appiconset` mit allen iPhone-Größen und 1024-px-Icon |
 
+**Web (`apps/web`):** Registrierung, Anmeldung und Passwort-Reset per E-Mail/Passwort; Squad erstellen oder mit Invite-Code beitreten; Live-Karte mit Initialen-Pins, Status, Distanz und Akku; Mitgliederliste; Squad-Umschalter. Die Web-App liest Standorte nur und schreibt keine `locations`-Dokumente und keine FCM-Tokens. Der Browser fragt nie nach dem Standort – **Standort teilen geht nur in der Android- und iOS-App**.
+
 ## Projektstruktur
 
 ```text
@@ -31,9 +34,11 @@ squadspot/
 ├── .github/workflows/
 │   ├── android-ci.yml
 │   ├── ios-ci.yml
+│   ├── web-ci.yml
 │   └── firestore-rules-ci.yml
 ├── shared/
 │   ├── firestore/
+│   │   ├── .firebaserc    Projekt-ID squadspot-67
 │   │   ├── firestore.rules
 │   │   ├── firestore.indexes.json
 │   │   ├── SCHEMA.md
@@ -49,7 +54,8 @@ squadspot/
 │   └── RELEASE_CHECKLIST.md
 └── apps/
     ├── android/        Gradle-Projekt (Kotlin/Compose), Play-Icon unter play/
-    └── ios/            XcodeGen-Projekt (SwiftUI + WidgetKit + Assets.xcassets)
+    ├── ios/            XcodeGen-Projekt (SwiftUI + WidgetKit + Assets.xcassets)
+    └── web/            Vite/React/TypeScript, Hosting-Konfiguration (firebase.json, .firebaserc)
 ```
 
 Die komplette Firebase-Einrichtung (mit Erklärung der Dienste, APNs, Maps-Key und Functions-Deployment) steht in [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md). Details zu Datenfluss, Pause-Verhalten und Widget-Snapshots stehen in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Der Firestore-Datenvertrag steht in [shared/firestore/SCHEMA.md](shared/firestore/SCHEMA.md).
@@ -63,7 +69,7 @@ Die komplette Firebase-Einrichtung (mit Erklärung der Dienste, APNs, Maps-Key u
 
 ## 1. Firebase einrichten
 
-Die ausführliche Anleitung mit Erklärung aller Dienste, Testprotokoll und Fehlerbehebung steht in [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md). Kurzfassung:
+Die ausführliche Anleitung mit Erklärung aller Dienste, Testprotokoll und Fehlerbehebung steht in [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md). Das Repository ist auf die Projekt-ID **`squadspot-67`** voreingestellt (`shared/firestore/.firebaserc` und `apps/web/.firebaserc`); die CLI-Befehle nutzen sie automatisch. Kurzfassung:
 
 1. Projekt in der [Firebase Console](https://console.firebase.google.com/) anlegen; für Cloud Functions, Cloud Scheduler und TTL den Tarif **Blaze** aktivieren.
 2. **Authentication → E-Mail/Passwort** aktivieren und **Firestore Database** im Produktionsmodus anlegen (Region passend zu den Nutzern, z. B. `europe-west3`; später nicht änderbar).
@@ -89,8 +95,9 @@ Die ausführliche Anleitung mit Erklärung aller Dienste, Testprotokoll und Fehl
 
 5. **Android-App registrieren:** Paketname `de.ariendev.squadspot`. Die heruntergeladene `google-services.json` nach `apps/android/app/google-services.json` legen (wird von Git ignoriert). „Maps SDK for Android“ in der Google Cloud Console aktivieren und einen auf Paket + SHA-1 eingeschränkten API-Key als `MAPS_API_KEY` bereitstellen (nicht einchecken).
 6. **iOS-App registrieren:** Bundle ID `de.ariendev.squadspot`. `GoogleService-Info.plist` nach `apps/ios/SquadSpot/GoogleService-Info.plist` legen (wird von Git ignoriert) und **vor** `xcodegen generate` einsetzen. Die Widget-Extension (`de.ariendev.squadspot.widget`) nutzt kein Firebase, braucht aber dieselbe App Group.
-7. **APNs für Push:** In Apple Developer einen APNs-Key erstellen und in Firebase unter **Project settings → Cloud Messaging → Apple app configuration → APNs Authentication Key** hochladen. Im Developer-Portal für App und Widget die App Group `group.de.ariendev.squadspot` anlegen; für die App außerdem die Capability „Push Notifications“.
-8. Mit zwei Konten testen (Squad beitreten → Push, Karte, Widget, Deep Link, Pause/Timer). Das vollständige Testprotokoll steht in [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md).
+7. **Web-App registrieren:** In Firebase unter **Deine Apps → App hinzufügen → Web** die App „SquadSpot Web“ anlegen und `apiKey` sowie `appId` in `apps/web/.env.local` eintragen (Vorlage: `apps/web/.env.example`; wird von Git ignoriert). Optional Hosting deployen: `cd apps/web && npx firebase deploy --only hosting`. Details in Abschnitt 5 und in [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md).
+8. **APNs für Push:** In Apple Developer einen APNs-Key erstellen und in Firebase unter **Project settings → Cloud Messaging → Apple app configuration → APNs Authentication Key** hochladen. Im Developer-Portal für App und Widget die App Group `group.de.ariendev.squadspot` anlegen; für die App außerdem die Capability „Push Notifications“.
+9. Mit zwei Konten testen (Squad beitreten → Push, Karte, Widget, Deep Link, Pause/Timer). Das vollständige Testprotokoll steht in [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md).
 
 > **Hinweis zu `firebase.json`:** Die Datei liegt in `shared/firestore/` und wird mit `--config` bzw. `cd shared/firestore` verwendet. So bleiben Rules, Funktionen, Tests und Emulator-Konfiguration an einem Ort.
 
@@ -175,24 +182,47 @@ open SquadSpot.xcodeproj
 
 > **Hinweis:** Das Projektziel ist iOS 17.0, damit `@Observable`, SwiftUI `Map` und WidgetKit-APIs ohne Verfügbarkeitsprüfungen nutzbar sind.
 
-## 5. CI/CD
+## 5. Web-App bauen und starten
+
+```bash
+cd apps/web
+npm ci
+cp .env.example .env.local   # apiKey und appId aus der Firebase Console eintragen
+npm run dev                  # http://localhost:3000
+```
+
+Ohne `.env.local` zeigt die Web-App eine Einrichtungsseite mit den zwei fehlenden Werten aus der Firebase Console. Registrierung, Anmeldung, Passwort-Reset, Squad-Erstellung und Beitritt per Code nutzen dieselben Firestore-Regeln wie die Apps. Die Karte nutzt Leaflet mit OpenStreetMap-Kacheln (monochrom per CSS-Filter, kein zusätzlicher API-Key nötig). Die Web-App schreibt nur `users/{uid}` (bei Registrierung bzw. falls das Profil fehlt) sowie Squad-Dokumente beim Erstellen/Beitreten; Standorte liest sie ausschließlich. **Standort teilen geht nur in den Apps.**
+
+Deployment zu Firebase Hosting (Projekt `squadspot-67`):
+
+```bash
+cd apps/web
+npx firebase login
+npx firebase deploy --only hosting
+```
+
+Voraussetzungen im Firebase-Projekt: E-Mail/Passwort unter Authentication aktiviert und Firestore-Regeln deployt. `localhost` und `squadspot-67.web.app` sind als autorisierte Domains automatisch erlaubt; eigene Domains unter Authentication → Settings → Authorized domains ergänzen.
+
+## 6. CI/CD
 
 | Workflow | Auslöser | Inhalt |
 |---|---|---|
 | `android-ci.yml` | Änderungen in `apps/android/**` | JDK 17, Platzhalter-`google-services.json`, `./gradlew testDebugUnitTest assembleDebug`, APK als Artifact |
 | `ios-ci.yml` | Änderungen in `apps/ios/**` | XcodeGen, `xcodebuild -resolvePackageDependencies`, Build ohne Signing auf `macos-latest` |
+| `web-ci.yml` | Änderungen in `apps/web/**` | Node 22, `npm ci`, 15 Unit-Tests, TypeScript-Check und Vite-Produktions-Build, `dist` als Artifact |
 | `firestore-rules-ci.yml` | Änderungen in `shared/firestore/**` | Rules-Emulator-Tests (20 Fälle) sowie Cloud-Functions-Build und 9 Unit-Tests (Node 22) |
 
 Die CI nutzt ausschließlich Platzhalter-Konfigurationen. Für echte Builds müssen `google-services.json`, `GoogleService-Info.plist`, Maps-Key und Signing lokal bzw. über GitHub-Secrets bereitgestellt werden. Der iOS-Workflow baut App und Widget ohne Signing; Compilerfehler erscheinen als Annotation am Workflow-Lauf.
 
-## 6. Design-Tokens
+## 7. Design-Tokens
 
-Alle Farben, Radien, Abstände, Typografie und Bewegungsgrößen stehen in [shared/design-tokens/tokens.json](shared/design-tokens/tokens.json). Android (`ui/theme/Theme.kt`) und iOS (`Core/DesignSystem/DesignSystem.swift`) bilden diese Werte 1:1 ab. Glass-Flächen nutzen 72 % (hell) bzw. 65 % (dunkel) Surface-Deckkraft plus Blur, 1-px-Hairline-Border und 20-pt-Kartenradius.
+Alle Farben, Radien, Abstände, Typografie und Bewegungsgrößen stehen in [shared/design-tokens/tokens.json](shared/design-tokens/tokens.json). Android (`ui/theme/Theme.kt`), iOS (`Core/DesignSystem/DesignSystem.swift`) und Web (`apps/web/src/styles.css`) bilden diese Werte ab (inklusive hellem und dunklem Modus über Systemeinstellung). Glass-Flächen nutzen 72 % (hell) bzw. 65 % (dunkel) Surface-Deckkraft plus Blur, 1-px-Hairline-Border und 20-px-Kartenradius.
 
-## 7. Tests und Grenzen
+## 8. Tests und Grenzen
 
-- **Getestet:** Firestore-Security-Rules im Emulator (20 Fälle), Cloud Functions (TypeScript-Build und 9 Unit-Tests), Android-Unit-Tests (8 Fälle: Invite-Codes, Initialen, Präzisions-Rundung, Statusauflösung, Distanz, Formatierer), Android-Debug-Build inklusive KSP/Hilt und Compose-Kompilierung (lokal und in der CI), iOS-Build ohne Signing für App + Widget inklusive AppIcon-Asset-Katalog im GitHub-Actions-Workflow `ios-ci.yml`.
-- **Nicht geprüft:** UI-/Instrumentationstests, iOS-Unit-/UI-Tests und echte Geräte-/Emulator-Läufe. Ein Live-Test gegen ein echtes Firebase-Projekt (Push-Zustellung über FCM/APNs, Karte mit echtem Maps-Key) ist hier nicht möglich, weil keine Zugangsdaten und Geräte vorliegen; das Testprotokoll steht in [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md).
+- **Getestet:** Firestore-Security-Rules im Emulator (20 Fälle), Cloud Functions (TypeScript-Build und 9 Unit-Tests), Android-Unit-Tests (8 Fälle: Invite-Codes, Initialen, Präzisions-Rundung, Statusauflösung, Distanz, Formatierer), Android-Debug-Build inklusive KSP/Hilt und Compose-Kompilierung (lokal und in der CI), iOS-Build ohne Signing für App + Widget inklusive AppIcon-Asset-Katalog im GitHub-Actions-Workflow `ios-ci.yml`, Web-Unit-Tests (15 Fälle: Invite-Codes, Statusauflösung, Distanz, Formatierer, Firestore-Mapping, Fehlermeldungen) sowie TypeScript-Check und Vite-Produktions-Build.
+- **Nicht geprüft:** UI-/Instrumentationstests, iOS-Unit-/UI-Tests, Web-E2E-Tests gegen ein echtes Firebase-Projekt und echte Geräte-/Emulator-Läufe. Ein Live-Test gegen das Firebase-Projekt `squadspot-67` (Push-Zustellung über FCM/APNs, Karte mit echtem Maps-Key, Web-Anmeldung und Firestore) ist hier nicht möglich, weil keine Zugangsdaten, kein Firebase-Login und keine Geräte vorliegen; das Testprotokoll steht in [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md).
+- **Web:** Kein Standort-Tracking und kein FCM-Token im Browser; die Karte nutzt OpenStreetMap-Kacheln über Leaflet (Daten gehen an openstreetmap.org). Firebase Cloud-Side (Auth, Firestore-Regeln, Functions, Hosting) muss einmalig mit deinem Google-Konto eingerichtet und deployt werden.
 - **Push-Backend:** Cloud Functions in `shared/firestore/functions` (`notifySquadMemberJoined`, `cleanupSquadAlertState`, `notifyStaleLocations`, `sendSquadInvite`), siehe [shared/firestore/SCHEMA.md](shared/firestore/SCHEMA.md). Der Callable-Endpunkt `sendSquadInvite` ist noch nicht an eine App-Oberfläche angebunden; Einladungen teilen die Clients weiterhin als Code und Deep Link.
 - **Invite-Codes:** 36^6 Kombinationen ohne serverseitige Ratenbegrenzung. Vor einem öffentlichen Produktionsstart App Check aktivieren; der Beitritt läuft weiterhin direkt über Invite-Code und Rules (siehe `SCHEMA.md`).
 

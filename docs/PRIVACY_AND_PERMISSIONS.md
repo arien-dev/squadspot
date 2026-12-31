@@ -15,6 +15,7 @@ Dieses Dokument beschreibt, welche Daten SquadSpot verarbeitet, wofür sie gebra
 | Standort (Lat/Lng, Genauigkeit, Geschwindigkeit, Richtung) | Live-Karte und Widget | `locations/{uid}` | Mitglieder gemeinsamer Squads, nur solange aktiv geteilt wird |
 | Akkustand, Ladezustand | Einordnung der Aktualität | `locations/{uid}` | Mitglieder gemeinsamer Squads, nur solange aktiv geteilt wird |
 | Widget-Snapshot | Anzeige auf Home-/Lock-Screen | lokal (DataStore bzw. App Group) | Nur auf dem eigenen Gerät |
+| Web-Sitzung (Firebase-Auth-ID-Token) | Anmeldung in der Web-App | Browser-Speicher (IndexedDB/localStorage) | Nur auf dem eigenen Gerät |
 
 Es gibt keine Werbe-IDs, kein Tracking über Squads hinweg, keine Standorthistorie und keine Übertragung von Koordinaten über Push-Nachrichten. Push-Texte werden über Google FCM und bei iOS über Apple APNs zugestellt und können auf dem Sperrbildschirm sichtbar sein; Nutzer können Benachrichtigungen in den Systemeinstellungen abschalten. Der Sender entfernt ungültige FCM-Tokens automatisch; `alertState`-Einträge werden gelöscht, sobald der Standort wieder frisch ist, das Mitglied pausiert, den Squad verlässt oder der Squad gelöscht wird.
 
@@ -63,6 +64,13 @@ Hinweise:
 - `showsBackgroundLocationIndicator = true` bleibt aktiv: iOS zeigt bei Hintergrundnutzung den Standortpfeil bzw. die Statusanzeige. Das ist bewusst so und nicht umgehbar.
 - Die App startet Standort-Updates nur, wenn ein Profil geladen ist, das Teilen nicht pausiert ist und mindestens ein Squad existiert. Beim Pausieren, Abmelden oder Konto-Löschen werden alle Updates gestoppt.
 
+### Web (`apps/web`)
+
+- Die Web-App fordert **keine** Standortberechtigung an und nutzt keine Geolocation-API. Sie schreibt keine `locations/{uid}`-Dokumente und keine FCM-Tokens. Sie liest nur Profile, Squads und Standorte, die die Rules für das angemeldete Konto freigeben.
+- Anmeldung und Sitzung laufen über das Firebase JS SDK (E-Mail/Passwort); die Sitzung wird im Browser gespeichert, bis der Nutzer sich abmeldet.
+- Die Karte lädt Kacheln von OpenStreetMap (`tile.openstreetmap.org`). Dabei wird die IP-Adresse des Browsers an die OpenStreetMap Foundation übertragen; es werden keine Squad- oder Standortdaten in die Kachel-URLs geschrieben. Die Seite wird optional über Firebase Hosting ausgeliefert.
+- Zum Teilen des eigenen Standorts müssen Nutzer die Android- oder iOS-App verwenden.
+
 ## Sichtbarkeit und Aufbewahrung
 
 - **Pause:** „Alle teilen stoppen“ setzt `sharingMode = "paused"`, löscht `locations/{uid}` sofort und stoppt die Standort-Pipeline. Andere sehen maximal den Status „Pausiert“, keinen Standort.
@@ -78,6 +86,7 @@ Hinweise:
 - **Google Firebase / Google Cloud** (Authentication, Firestore, Cloud Messaging, Cloud Functions als Push-Sender in der Region `europe-west1` oder per `FUNCTIONS_REGION`, ggf. Maps): Auftragsverarbeiter. Region der Firestore-Datenbank bei der Projektanlage wählen (z. B. `europe-west`). Firebase Auth und FCM sind globale Dienste; die Datenschutzerklärung muss die Übermittlung in Drittländer und die Standardvertragsklauseln des Anbieters benennen.
 - **Apple Push Notification service** (iOS): Zustellung von Push-Nachrichten. Der APNs-Schlüssel wird in Firebase hinterlegt.
 - **Apple Maps / MapKit** (iOS) und **Google Maps** (Android): Kartenanzeige. Beide Dienste erhalten den Kartenausschnitt bzw. Koordinaten zur Darstellung; die jeweiligen Datenschutzbestimmungen gelten zusätzlich.
+- **OpenStreetMap-Kachelserver** (Web) und **Firebase Hosting** (Web-Auslieferung): Beim Laden der Web-Karte wird die IP-Adresse an den Kachelserver übertragen; Firestore und Auth laufen weiterhin über Google Firebase.
 - Kein Verkauf, kein Teilen mit Werbenetzwerken, keine Datenbroker.
 
 ## Sicherheit
