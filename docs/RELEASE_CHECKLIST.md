@@ -9,6 +9,7 @@ Diese Checkliste führt von einem frischen Firebase-Projekt zu einer veröffentl
 - [ ] Authentication → Sign-in method → **E-Mail/Passwort** aktivieren; „Email enumeration protection“ einschalten.
 - [ ] Firestore Database im Produktionsmodus anlegen.
 - [ ] Rules und Indexe deployen: `npx firebase deploy --only firestore:rules,firestore:indexes --project <PROD_ID>` (aus `shared/firestore`).
+- [ ] Web-App in Firebase registrieren (**Deine Apps → App hinzufügen → Web**), `apiKey` und `appId` in `apps/web/.env.local` setzen (nicht einchecken), Hosting einmalig aktivieren und deployen: `cd apps/web && npx firebase deploy --only hosting`. Domain (`squadspot-67.web.app` bzw. eigene Domain) unter Authentication → Settings → Authorized domains prüfen; `web-ci.yml` grün (15 Tests + Build).
 - [ ] **TTL-Policy** aktivieren: `gcloud firestore fields ttls update expiresAt --collection-group=locations --enable-ttl --project=<PROD_ID>` und im Firestore-UI prüfen, dass sie aktiv ist.
 - [ ] Firestore-Backups bzw. Point-in-Time-Recovery gemäß Budget planen.
 - [ ] Budget-Alarme und Nutzungsalarme (Firestore-Lesevorgänge, Funktionen) in Google Cloud einrichten.
@@ -96,9 +97,22 @@ Diese Checkliste führt von einem frischen Firebase-Projekt zu einer veröffentl
 ### Sicherheit (Rules & Functions)
 
 - [ ] Emulator-Suite (`npm test`) grün: 20 Fälle.
+- [ ] Web-Unit-Tests (`cd apps/web && npm test`) grün: 15 Fälle; `npm run build` ohne Fehler; `dist` enthält keine Secrets (`.env.local` ist ignoriert).
+- [ ] Web-Regeln mit zwei Konten prüfen: fremdes Profil/Squad ohne Mitgliedschaft lesbar? (muss scheitern); niemand kann per Web Standorte schreiben; Karte zeigt nur Mitglieder gemeinsamer Squads mit aktivem Teilen.
 - [ ] Cloud Functions: `cd shared/firestore/functions && npm test` grün (TypeScript-Build + 9 Unit-Tests); `alertState` ist für Clients gesperrt.
 - [ ] Manuell mit zwei echten Konten: fremdes Profil ohne gemeinsamen Squad lesen/schreiben (muss scheitern), Squad-Liste abfragen (muss scheitern), fremde `activeSquadIds` erweitern (muss scheitern), Standort mit falscher Präzision/Squad-Liste schreiben (muss scheitern), pausiertes Standort-Dokument lesen (muss scheitern).
 - [ ] `firebase emulators:exec` lokal und CI-Workflow grün.
+
+### Web (`apps/web`)
+
+- [ ] Einrichtungsseite erscheint ohne `.env.local`; mit eingetragenem `apiKey`/`appId` erscheint die Anmeldeseite.
+- [ ] Registrierung (Anzeigename, E-Mail, Passwort ≥ 8 Zeichen), Anmeldung, Passwort-Reset und Abmeldung; deutsche Fehlermeldungen bei falschen Zugangsdaten, bereits verwendeter E-Mail und fehlenden Regeln.
+- [ ] Squad erstellen → Invite-Code kopieren; in der App mit zweitem Konto beitreten → Web zeigt das Mitglied mit Live-Pin, Distanz, Akku und Status; Squad-Umschalter bei mehreren Squads.
+- [ ] Pausiert das Mitglied in der App, verschwindet der Pin und der Status zeigt „Pausiert“; nach Fortsetzen erscheint der Pin wieder.
+- [ ] Die Web-App fragt nie nach dem Standort, schreibt keine `locations/{uid}`-Dokumente und keine FCM-Tokens; Hinweis „Standort teilen nur in der App“ ist sichtbar.
+- [ ] Heller/dunkler Modus (Systemeinstellung), Desktop und schmales Fenster/Smartphone (Karte oben, Panel darunter), Tastaturbedienung der Formulare und Mitgliederzeilen.
+- [ ] Seite neu laden: Sitzung bleibt erhalten; abgelaufene/ungültige Konfiguration zeigt eine verständliche Meldung.
+- [ ] Hosting-Deploy unter `https://squadspot-67.web.app` (SPA-Rewrite, HTTPS, Cache) und Kartenkacheln von OpenStreetMap inklusive Attribution sichtbar.
 
 ### Qualität und Darstellung
 

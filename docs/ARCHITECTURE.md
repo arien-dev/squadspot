@@ -1,6 +1,6 @@
 # SquadSpot — Architektur
 
-SquadSpot ist ein Monorepo mit zwei nativen Clients und einem gemeinsamen Backend-Vertrag. Es gibt keinen eigenen Anwendungsserver: Firestore ist die einzige Datenquelle, Firebase Auth die einzige Identität, FCM der Transportweg für Hinweise. Die Security Rules sind die Vertrauensgrenze. Push-Nachrichten sendet ein kleiner Cloud-Functions-Dienst (TypeScript) im Ordner `shared/firestore/functions`.
+SquadSpot ist ein Monorepo mit zwei nativen Clients, einer Web-App und einem gemeinsamen Backend-Vertrag. Es gibt keinen eigenen Anwendungsserver: Firestore ist die einzige Datenquelle, Firebase Auth die einzige Identität, FCM der Transportweg für Hinweise. Die Security Rules sind die Vertrauensgrenze. Push-Nachrichten sendet ein kleiner Cloud-Functions-Dienst (TypeScript) im Ordner `shared/firestore/functions`.
 
 ## Überblick
 
@@ -25,6 +25,8 @@ SquadSpot ist ein Monorepo mit zwei nativen Clients und einem gemeinsamen Backen
               │ cleanupSquadAlertState · sendSquadInvite
               └─────────────────────────────────────────┘
 ```
+
+Die **Web-App** (`apps/web`, React/Vite/TypeScript) nutzt dasselbe Firestore-/Auth-Backend über das Firebase JS SDK und wird optional über Firebase Hosting (`apps/web/firebase.json`) ausgeliefert. Sie liest Profile, Squads und Standorte, schreibt aber keine Standorte und keine FCM-Tokens.
 
 ## Entscheidungen mit Tragweite
 
@@ -109,6 +111,15 @@ Ein pausierter oder abgelaufener Standort wird nie als „live“ dargestellt. D
 - **Push:** `PushNotificationManager` registriert sich bei jedem Start mit Anmeldung erneut bei APNs (sofern Benachrichtigungen erlaubt sind) und lädt den FCM-Token in `users/{uid}.fcmTokens` hoch. APNs-Token werden manuell in `AppDelegate` an Firebase Messaging weitergereicht (`FirebaseAppDelegateProxyEnabled = false`). Vordergrund-Banner und Notification-Taps landen im `UNUserNotificationCenterDelegate`.
 - **Assets:** `Assets.xcassets` enthält `AppIcon` (alle iPhone-Größen und 1024 px) und `LaunchBackground`; die Startansicht nutzt die Farbe aus dem Katalog.
 
+### Web
+
+- **Stack:** React 19, Vite, TypeScript (strict), Firebase JS SDK (Auth/Firestore), Leaflet 1.9 mit OpenStreetMap-Kacheln. Einstieg: `apps/web/src/main.tsx`, Konfiguration aus `VITE_FIREBASE_*` (Standard-Projekt `squadspot-67`).
+- **Daten:** `hooks/useSquadDirectory.ts` spiegelt die iOS-Klasse `SquadDirectory`: Listener nur per Dokument-ID (eigenes Profil → `activeSquadIds` → Squads → Mitgliederprofile → Standorte), Statusauflösung und Distanz in `lib/domain.ts` identisch zu den Apps. Keine Sammlungsabfragen. Standort-Listener werden nur für Mitglieder gehalten, die laut Profil aktiv teilen; pausierte Mitglieder werden übersprungen.
+- **Schreiben:** `lib/firestore.ts` Registrierung (`users/{uid}` einmalig, gemeinsam mit dem Bootstrap nach Login), Squad erstellen (Batch: Squad + `activeSquadIds`, 6-facher Retry bei Code-Kollision) und Beitreten (Batch). Abmelden, Passwort-Reset und Fehlerübersetzung in `lib/auth.ts` und `lib/errors.ts`. Kein Schreiben von `locations/{uid}`, keine FCM-Tokens, keine Konto-Löschung und kein Verlassen von Squads (dafür die Apps nutzen).
+- **Karte:** `components/MapPanel.tsx` erstellt die Leaflet-Karte einmal, pflegt Marker als `divIcon` mit Initialen, Status-Punkt und Puls-Ring bei Update < 2 Min., passt den Ausschnitt pro Squad einmalig an und zentriert auf ein ausgewähltes Mitglied. Kacheln werden per CSS-Filter monochrom (hell) bzw. invertiert (dunkel) dargestellt.
+- **UI:** `AuthView` (Anmelden/Registrieren/Passwort-Reset), `Dashboard` (Kopfzeile, Seitenpanel mit Squad-Auswahl, Invite-Code-Kopieren, Mitgliederliste, Formulare) und `ConfigMissing` (Einrichtungsseite, wenn `apiKey`/`appId` fehlen). Standort-Teilen ist in der UI deutlich als App-Funktion markiert; der Browser fragt nie nach dem Standort.
+- **Hosting:** `apps/web/firebase.json` (SPA-Rewrite, `predeploy: npm run build`) und `apps/web/.firebaserc` mit `squadspot-67`.
+
 ## Widget-Snapshot
 
 Beide Widgets zeigen denselben Snapshot-Inhalt:
@@ -140,4 +151,4 @@ Nachrichten werden als Notification + Data gesendet (Titel/Text für die Systema
 
 ## Designsystem
 
-`shared/design-tokens/tokens.json` ist die Quelle für Farben, Glas-Deckkraft, Radien, 8-pt-Raster und Typografie. Android (Compose Material 3, `ui/theme/Theme.kt`) und iOS (`Core/DesignSystem/DesignSystem.swift`, `Components.swift`) bilden die Tokens mit denselben Werten ab: Hintergrund `#F7F7F5`/`#0A0A0A`, Surface `#FFFFFF`/`#141414`, Hairline-Border, Primär-/Sekundärtext, ein Live-Akzent (`#00C853`/`#00E676`). Karten sind 20 pt gerundet, Pills 999 pt. Blur entsteht auf Android über `RenderEffect`/Glas-Surfaces und auf iOS über `.ultraThinMaterial`.
+`shared/design-tokens/tokens.json` ist die Quelle für Farben, Glas-Deckkraft, Radien, 8-pt-Raster und Typografie. Android (Compose Material 3, `ui/theme/Theme.kt`), iOS (`Core/DesignSystem/DesignSystem.swift`, `Components.swift`) und Web (`apps/web/src/styles.css`, CSS-Variablen mit `prefers-color-scheme`) bilden die Tokens mit denselben Werten ab: Hintergrund `#F7F7F5`/`#0A0A0A`, Surface `#FFFFFF`/`#141414`, Hairline-Border, Primär-/Sekundärtext, ein Live-Akzent (`#00C853`/`#00E676`). Karten sind 20 pt gerundet, Pills 999 pt. Blur entsteht auf Android über `RenderEffect`/Glas-Surfaces, auf iOS über `.ultraThinMaterial` und im Web über `backdrop-filter`.

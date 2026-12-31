@@ -14,18 +14,19 @@ Firebase ist Googles Backend-Plattform für Apps. SquadSpot betreibt keinen eige
 | **Firebase Cloud Messaging (FCM)** | Transportweg für Push-Nachrichten an Android und iOS. Jedes Gerät registriert einen Token in `users/{uid}.fcmTokens`. |
 | **Cloud Functions for Firebase** | Der FCM-Sender im Ordner `shared/firestore/functions` (TypeScript). Die Funktionen reagieren auf Firestore-Änderungen, laufen alle 15 Minuten per Zeitplan und stellen einen Callable-Endpunkt für Einladungen bereit. |
 | **Google Maps SDK for Android** | Kartenanzeige in der Android-App. Der API-Key wird in der Google Cloud Console für dasselbe Projekt erstellt. |
+| **Firebase Hosting** | Optional: liefert die Web-App (`apps/web`) unter `squadspot-67.web.app` oder einer eigenen Domain aus. |
 | **Apple Push Notification service (APNs)** | Transportweg für Push-Nachrichten an iPhones. Der APNs-Schlüssel wird bei Apple erstellt und in Firebase hochgeladen. |
 
 Zusätzlich wichtig:
 
 - **Firebase-Tarife:** Der kostenlose **Spark**-Tarif reicht für Authentication und Firestore zum Ausprobieren. **Cloud Functions (2. Generation)**, **Cloud Scheduler** (für die 15-Minuten-Prüfung) und die **Firestore-TTL-Policy** brauchen den **Blaze**-Tarif („Pay as you go“). Bei kleinen Squads bleiben die Kosten meist im kostenlosen Kontingent; richte trotzdem einen Budget-Alarm in Google Cloud ein.
-- **Konfigurationsdateien:** `google-services.json` (Android) und `GoogleService-Info.plist` (iOS) verbinden die App mit dem Projekt. Sie enthalten Projekt-IDs und API-Keys und stehen in `.gitignore`, werden also nicht eingecheckt. Die `.example`-Dateien im Repository sind nur Platzhalter für CI-Builds.
+- **Konfigurationsdateien:** `google-services.json` (Android), `GoogleService-Info.plist` (iOS) und `.env.local` (Web, mit `VITE_FIREBASE_API_KEY` und `VITE_FIREBASE_APP_ID`) verbinden die App mit dem Projekt. Sie enthalten Projekt-IDs und API-Keys und stehen in `.gitignore`, werden also nicht eingecheckt. Die `.example`-Dateien im Repository sind nur Platzhalter für CI-Builds und die Einrichtungsseite der Web-App.
 - **Keine Geheimnisse im Client:** Die Konfigurationsdateien sind keine Admin-Schlüssel. Der FCM-Versand läuft ausschließlich serverseitig über Cloud Functions mit dem Dienstkonto von Firebase.
 
 ## 2. Firebase-Projekt anlegen
 
-1. Öffne die [Firebase Console](https://console.firebase.google.com/) und lege ein Projekt an (z. B. „SquadSpot“). Google Analytics ist nicht nötig; die App nutzt es nicht.
-2. Notiere die **Projekt-ID** (z. B. `squadspot-12345`). Du brauchst sie für die CLI-Befehle.
+1. Öffne die [Firebase Console](https://console.firebase.google.com/) und lege ein Projekt mit der ID **`squadspot-67`** an (oder öffne das vorhandene Projekt). Google Analytics ist nicht nötig; die App nutzt es nicht.
+2. Die Projekt-ID ist im Repository bereits voreingestellt: `shared/firestore/.firebaserc` (Rules, Functions, Emulator) und `apps/web/.firebaserc` (Hosting) zeigen auf `squadspot-67`. Die CLI-Befehle unten nutzen automatisch dieses Projekt; `--project squadspot-67` ist optional.
 3. Wechsle oben links in der Tarifauswahl auf **Blaze**, falls du Cloud Functions und TTL nutzen willst (siehe oben).
 
 ## 3. Authentication einrichten
@@ -44,7 +45,8 @@ SquadSpot nutzt nur E-Mail/Passwort. Google-, Apple- oder anonyme Anmeldung sind
    ```bash
    cd shared/firestore
    npx firebase login
-   npx firebase use --add          # Projekt auswählen, Alias z. B. "default" nennen
+   # Optional: anderes Projekt wählen (Standard ist bereits squadspot-67):
+   # npx firebase use --add
    ```
 
 3. Security Rules und Indexe deployen:
@@ -172,7 +174,45 @@ Hinweis: `FirebaseAppDelegateProxyEnabled` ist in `Info.plist` auf `false` geset
 
 Das App-Icon liegt als Asset-Katalog unter `apps/ios/SquadSpot/Assets.xcassets/AppIcon.appiconset` (inklusive 1024-px-Icon) und ist in `project.yml` als `AppIcon` gesetzt. Die Startfarbe kommt aus `LaunchBackground.colorset`.
 
-## 8. Erstes End-to-End-Testprotokoll
+## 8. Web-App (`apps/web`) registrieren und deployen
+
+Die Web-App nutzt dasselbe Firebase-Projekt `squadspot-67` und dieselben Firestore-Regeln. Sie braucht nur Authentication und Firestore – kein FCM, kein Maps-SDK. Die Karte nutzt Leaflet mit OpenStreetMap-Kacheln.
+
+1. **Web-App in Firebase registrieren:** **Projekteinstellungen → Allgemein → Deine Apps → App hinzufügen → Web**. Name z. B. „SquadSpot Web“; Firebase Hosting kannst du direkt mit aktivieren.
+2. In der angezeigten Web-App-Konfiguration (npm-Format) die Werte **`apiKey`** und **`appId`** kopieren.
+3. Im Repository `apps/web/.env.local` anlegen (Vorlage: `apps/web/.env.example`) und eintragen:
+
+   ```bash
+   cd apps/web
+   cp .env.example .env.local
+   # VITE_FIREBASE_API_KEY=...   (apiKey aus der Console)
+   # VITE_FIREBASE_APP_ID=...    (appId aus der Console)
+   ```
+
+   Projekt-ID (`squadspot-67`), Auth-Domain und die übrigen Werte sind voreingestellt. `.env.local` wird von Git ignoriert. Ohne diese Datei zeigt die Web-App eine Einrichtungsseite.
+4. **Voraussetzungen prüfen:** E-Mail/Passwort unter **Authentication → Sign-in method** aktiviert und Rules aus Abschnitt 4 deployt. `localhost` sowie `squadspot-67.web.app` / `squadspot-67.firebaseapp.com` sind automatisch autorisierte Domains. Für eine eigene Domain: **Authentication → Settings → Authorized domains** ergänzen.
+5. **Lokal starten:**
+
+   ```bash
+   cd apps/web
+   npm ci
+   npm run dev        # http://localhost:3000
+   npm test           # 15 Unit-Tests
+   npm run build      # TypeScript-Check + Produktions-Build nach dist/
+   ```
+
+6. **Hosting deployen** (die Konfiguration `apps/web/firebase.json` baut vor dem Upload automatisch neu und zeigt auf `squadspot-67`):
+
+   ```bash
+   cd apps/web
+   npx firebase login
+   npx firebase deploy --only hosting
+   ```
+
+   Danach ist die Web-App unter `https://squadspot-67.web.app` erreichbar.
+7. **Wichtig:** Standort teilen geht nur in der Android- und iOS-App. Die Web-App schreibt keine `locations/{uid}`-Dokumente und keine FCM-Tokens; sie liest nur, was die Regeln für Mitglieder gemeinsamer Squads freigeben. Wer auf der Web-App registriert, braucht die App auf dem Smartphone, um den eigenen Standort zu teilen.
+
+## 9. Erstes End-to-End-Testprotokoll
 
 Du brauchst zwei Konten und möglichst zwei Geräte (oder ein Gerät + ein Simulator für die Kartendarstellung; Push auf iOS nur mit echtem Gerät):
 
@@ -192,8 +232,9 @@ Du brauchst zwei Konten und möglichst zwei Geräte (oder ein Gerät + ein Simul
 5. **Pause:** „Alle teilen stoppen“ → Standort verschwindet bei den anderen, Status zeigt „Pausiert“. „Teilen fortsetzen“ → neuer Standort erscheint.
 6. **Veralteter Standort:** Standort-Dokument älter als 10 Minuten werden lassen (z. B. App mit aktivem Teilen beenden und Standort nicht aktualisieren). Innerhalb von 15 Minuten nach Überschreiten sollte einmalig eine Push-Nachricht „Standort veraltet“ kommen.
 7. **Einladungs-Funktion (optional):** `sendSquadInvite` mit einem Firebase-Functions-Client aufrufen, z. B. aus der Firebase-Konsole oder einem kleinen Testskript mit Firebase SDK und angemeldetem Squad-Mitglied.
+8. **Web-App (`apps/web`):** Auf `http://localhost:3000` (oder `https://squadspot-67.web.app`) ein Konto registrieren, einen Squad erstellen und den Invite-Code in der App mit Konto B beitreten. Die Web-App zeigt Konto B live auf der Karte und in der Mitgliederliste; Konto B teilt seinen Standort nur über die App. Die Web-App selbst fragt nie nach dem Standort und schreibt keine Standorte. Abmelden/Neuladen behält die Sitzung wie bei Firebase Auth üblich.
 
-## 9. Häufige Probleme
+## 10. Häufige Probleme
 
 | Symptom | Ursache und Lösung |
 |---|---|
@@ -206,5 +247,11 @@ Du brauchst zwei Konten und möglichst zwei Geräte (oder ein Gerät + ein Simul
 | `xcodegen generate` erzeugt Build ohne GoogleService-Info.plist | Plist nach dem Generieren hinzugefügt. Plist einsetzen und `xcodegen generate` erneut ausführen. |
 | Widget bleibt leer | iOS: App Group `group.de.ariendev.squadspot` in beiden Targets und dasselbe Team; Android: App einmal öffnen, Squad auswählen, Widget aktualisieren. |
 | Funktionen bauen lokal nicht | Im Ordner `shared/firestore/functions` zuerst `npm ci` ausführen; Node 22 verwenden. |
+| Web-App zeigt „Noch nicht mit Firebase verbunden“ | `apps/web/.env.local` fehlt oder enthält noch Platzhalter. `apiKey` und `appId` aus der Web-App-Konfiguration eintragen und den Dev-Server neu starten. |
+| Web-App: `auth/operation-not-allowed` oder „Authentication ist nicht eingerichtet“ | E-Mail/Passwort unter Authentication → Sign-in method aktivieren bzw. in der Console unter Authentication → Erste Schritte starten. |
+| Web-App: `auth/unauthorized-domain` | Die aufgerufene Domain unter Authentication → Settings → Authorized domains hinzufügen (z. B. eine eigene Hosting-Domain). |
+| Web-App: „Keine Berechtigung“ bei Registrierung oder Squad-Aktion | Firestore-Regeln nicht deployt oder falsches Projekt. `cd shared/firestore && npx firebase deploy --only firestore:rules,firestore:indexes` ausführen; `npx firebase use` muss `squadspot-67` zeigen. |
+| Web-Karte bleibt grau | Kacheln von OpenStreetMap sind blockiert (Proxy/Firewall) oder die Meldung „Noch keine Standorte sichtbar“ erscheint, weil Mitglieder nicht aktiv teilen. Beitritt in der App prüfen und Standort in der App erlauben. |
+| Web-Hosting-Deploy schlägt fehl | `npx firebase login` im Ordner `apps/web` ausführen; Hosting muss im Projekt einmalig aktiviert sein (Console → Build → Hosting → Erste Schritte). Die Projekt-ID `squadspot-67` kommt aus `apps/web/.firebaserc`. |
 
 Weitere Details: [README](../README.md) · [Architektur](ARCHITECTURE.md) · [Datenschutz & Berechtigungen](PRIVACY_AND_PERMISSIONS.md) · [Release-Checkliste](RELEASE_CHECKLIST.md) · [Firestore-Datenvertrag](../shared/firestore/SCHEMA.md).
