@@ -3,9 +3,9 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   plugins: [react()],
-  // Relative asset paths work on GitHub Pages project sites (/squadspot/),
-  // on custom domains and on localhost without extra configuration.
-  base: './',
+  // Cloudflare Pages serves the app at the domain root (also on custom
+  // domains), so absolute asset paths are used.
+  base: '/',
   server: {
     host: true,
     port: 3000,

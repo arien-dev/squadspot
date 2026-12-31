@@ -2,7 +2,7 @@
 
 Dieses Dokument beschreibt, welche Daten SquadSpot verarbeitet, wofür sie gebraucht werden, wie lange sie bleiben und wie Nutzer die Verarbeitung beenden. Es ist eine technische und produktbezogene Grundlage, keine Rechtsberatung; Datenschutzerklärung und Store-Angaben müssen vor Veröffentlichung anwaltlich bzw. rechtlich geprüft werden.
 
-Das Backend ist ein **Supabase**-Projekt (Free-Tarif): Postgres-Datenbank, Supabase Auth (E-Mail/Passwort) und Supabase Realtime. Es gibt kein Firebase, kein FCM und keine Cloud Functions.
+Das Backend ist ein **Supabase**-Projekt (Free-Tarif): Postgres-Datenbank, Supabase Auth (E-Mail/Passwort) und Supabase Realtime. Die Web-App wird als statische Seite über **Cloudflare Pages** ausgeliefert. Es gibt kein Firebase, kein FCM und keine Cloud Functions.
 
 ## Welche Daten werden verarbeitet?
 
@@ -67,7 +67,7 @@ Hinweise:
 
 - Die Web-App fordert **keine** Standortberechtigung an und nutzt keine Geolocation-API. Sie schreibt keine Standort-Zeilen und keine Push-Tokens. Sie liest nur Profile, Squads und Standorte, die die Row-Level-Security-Regeln für das angemeldete Konto freigeben.
 - Anmeldung und Sitzung laufen über `@supabase/supabase-js` (E-Mail/Passwort); die Sitzung wird im Browser (`localStorage`) gespeichert, bis der Nutzer sich abmeldet.
-- Die Karte lädt Kacheln von OpenStreetMap (`tile.openstreetmap.org`). Dabei wird die IP-Adresse des Browsers an die OpenStreetMap Foundation übertragen; es werden keine Squad- oder Standortdaten in die Kachel-URLs geschrieben. Die Web-App wird über GitHub Pages ausgeliefert.
+- Die Karte lädt Kacheln von OpenStreetMap (`tile.openstreetmap.org`). Dabei wird die IP-Adresse des Browsers an die OpenStreetMap Foundation übertragen; es werden keine Squad- oder Standortdaten in die Kachel-URLs geschrieben. Die Web-App wird über Cloudflare Pages ausgeliefert.
 - Die Web-App kann Squads erstellen und per Invite-Code beitreten (RPCs), aber keine Squads verlassen, umbenennen oder Konten löschen.
 - Zum Teilen des eigenen Standorts müssen Nutzer die Android- oder iOS-App verwenden.
 
@@ -85,7 +85,8 @@ Hinweise:
 ## Empfänger und Auftragsverarbeiter
 
 - **Supabase** (Postgres, Auth, Realtime): Auftragsverarbeiter. Bei der Projektanlage die Region wählen (empfohlen: `Central EU (Frankfurt)`, z. B. `eu-central-1`); Supabase ist ein US-Anbieter, die Datenschutzerklärung muss die Übermittlung in Drittländer und die Standardvertragsklauseln des Anbieters benennen. Auth- und Realtime-Dienste können global zugestellt werden.
-- **GitHub** (Repository, Actions, GitHub Pages): Auslieferung der Web-App und CI. Beim Aufruf der GitHub-Pages-Seite wird die IP-Adresse an GitHub übertragen.
+- **Cloudflare** (Cloudflare Pages): Hosting der Web-App. Beim Aufruf der Seite wird die IP-Adresse an Cloudflare übertragen. Cloudflare ist ein US-Anbieter; die Datenschutzerklärung muss die Übermittlung in Drittländer und die Standardvertragsklauseln benennen.
+- **GitHub** (Repository, Actions): Quellcode-Verwaltung und CI-Builds. GitHub Pages wird nicht genutzt.
 - **OpenStreetMap-Kachelserver** (Web): Beim Laden der Web-Karte wird die IP-Adresse an den Kachelserver übertragen.
 - **Apple Maps / MapKit** (iOS) und **Google Maps** (Android): Kartenanzeige. Beide Dienste erhalten den Kartenausschnitt bzw. Koordinaten zur Darstellung; die jeweiligen Datenschutzbestimmungen gelten zusätzlich.
 - Kein Verkauf, kein Teilen mit Werbenetzwerken, keine Datenbroker, kein Push-Dienst.

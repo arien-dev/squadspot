@@ -13,8 +13,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: web-ci-${{ github.ref }}
@@ -22,7 +20,7 @@ concurrency:
 
 jobs:
   build:
-    name: Typecheck, unit tests, build & deploy
+    name: Typecheck, unit tests & build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -43,6 +41,12 @@ jobs:
 
       # VITE_SUPABASE_* come from repository variables. Without them the build
       # still succeeds and shows the setup page instead of the login.
+      #
+      # This workflow only verifies tests and the production build. The live
+      # site is built and hosted by Cloudflare Pages from this repository via
+      # its Git integration (see docs/SUPABASE_SETUP.md); Vite embeds the
+      # Supabase values at build time, so the same two variables must be set in
+      # the Cloudflare Pages project as well.
       - name: Build and test
         env:
           VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
@@ -56,38 +60,3 @@ jobs:
           path: apps/web/dist
           if-no-files-found: error
           retention-days: 14
-
-      # Free hosting on GitHub Pages, updated on every push to main (and via
-      # "Run workflow" after changing the Supabase variables).
-      # The GITHUB_TOKEN of a workflow cannot create the Pages site itself, so
-      # this step checks whether Pages is enabled (Settings -> Pages -> Source:
-      # GitHub Actions). Until then the build stays green and the deploy is
-      # skipped with a notice.
-      - name: Check GitHub Pages status
-        id: pages_check
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          build_type=$(gh api "repos/${{ github.repository }}/pages" --jq '.build_type' 2>/dev/null || true)
-          if [ "$build_type" = "workflow" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=GitHub Pages not enabled::Settings -> Pages -> Source: GitHub Actions waehlen, dann Web CI erneut starten. Die Web-App wird sonst nicht veroeffentlicht."
-          fi
-
-      - name: Configure GitHub Pages
-        if: steps.pages_check.outputs.enabled == 'true'
-        uses: actions/configure-pages@v5
-
-      - name: Upload Pages artifact
-        if: steps.pages_check.outputs.enabled == 'true'
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: apps/web/dist
-
-      - name: Deploy to GitHub Pages
-        id: deployment
-        if: steps.pages_check.outputs.enabled == 'true'
-        uses: actions/deploy-pages@v4

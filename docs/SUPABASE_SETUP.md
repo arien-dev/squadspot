@@ -1,17 +1,26 @@
-# SquadSpot – Supabase einrichten (kostenlos, nur iPad/iPhone)
+# SquadSpot – Supabase und Cloudflare Pages einrichten (kostenlos, nur iPad/iPhone)
 
-Diese Anleitung richtet das komplette Backend und die Web-App ein. Du brauchst **keinen PC, kein Terminal und keine Kreditkarte**. Alles läuft in Safari auf dem iPad oder iPhone. Das iPad ist bequemer: Tippe auf **aA → Websiteversion anfordern**, dann ist die Oberfläche übersichtlicher.
+Diese Anleitung richtet das komplette Backend (Supabase) und die Web-App (Cloudflare Pages) ein. Du brauchst **keinen PC, kein Terminal und keine Kreditkarte**. Alles läuft in Safari auf dem iPad oder iPhone. Das iPad ist bequemer: Tippe auf **aA → Websiteversion anfordern**, dann ist die Oberfläche übersichtlicher.
 
-SquadSpot nutzt **Supabase Free**. Es gibt keine Kreditkarte, kein „Pay as you go“ und keine automatische Abrechnung. Wird ein Gratis-Kontingent überschritten, begrenzt Supabase den Dienst, statt Geld zu verlangen.
+So ist SquadSpot aufgeteilt:
+
+- **Supabase Free:** Datenbank (Postgres), Anmeldung (E-Mail/Passwort) und Echtzeit-Verbindungen (Realtime). Kein Firebase, kein eigener Server.
+- **Cloudflare Pages (Free):** baut und liefert die Web-App aus `apps/web` unter `https://<projektname>.pages.dev` (oder deiner eigenen Domain) aus.
+- **GitHub:** Quellcode, Builds für Android (APK) und iOS (Kompilierprüfung) über GitHub Actions sowie der tägliche Keep-Alive-Ping für Supabase.
+
+Es gibt keine Kreditkarte, kein „Pay as you go“ und keine automatische Abrechnung. Wird ein Gratis-Kontingent überschritten, begrenzen Supabase bzw. Cloudflare den Dienst, statt Geld zu verlangen.
 
 ## Was du vorher brauchst
 
-- Ein Google- oder GitHub-Konto für Supabase (Anmeldung per E-Mail oder GitHub).
+- Ein Supabase-Konto (Anmeldung per E-Mail oder GitHub).
+- Ein kostenloses Cloudflare-Konto (Anmeldung per E-Mail oder GitHub; keine Kreditkarte nötig) für Cloudflare Pages.
 - Zugriff auf das GitHub-Repository `arien-dev/squadspot` (oder deinen Fork) im Browser.
 - Für Passwort-Reset an Freunde: ein kostenloses SMTP-Konto (z. B. Brevo oder Resend, ohne Kreditkarte). Supabase' eingebauter Test-Mailversand liefert nur an Team-Adressen deines eigenen Projekts, siehe Schritt 3.
-- Etwa 15–30 Minuten Zeit.
+- Etwa 20–30 Minuten Zeit.
 
-## Was Supabase im Free-Tarif bietet (und was du wissen musst)
+## Was die kostenlosen Tarife bieten (und was du wissen musst)
+
+### Supabase Free
 
 | Punkt | Free-Tarif |
 |---|---|
@@ -27,6 +36,18 @@ Die genauen Zahlen können sich ändern; prüfe sie bei Bedarf auf `supabase.com
 
 - **Pausieren:** Die mitgelieferte GitHub-Action `keepalive.yml` schickt einmal täglich eine winzige Leseanfrage, damit das Projekt nicht pausiert. Falls es doch pausiert (z. B. weil GitHub monatelang keine Aktivität gesehen hat): Supabase-Dashboard öffnen → im Projektbanner **Restore project** tippen. Das ist kostenlos und dauert ein paar Minuten. Danach in GitHub unter **Actions → Supabase Keep-Alive → Run workflow** den Ping wieder starten.
 - **Backups:** Im Free-Tarif gibt es keine automatischen Backups. Für einen Freundeskreis ist das in Ordnung; lösche das Projekt nicht versehentlich.
+
+### Cloudflare Pages Free
+
+| Punkt | Free-Tarif |
+|---|---|
+| Kosten | 0 €, keine Kreditkarte, kein Zahlungsmittel |
+| Bandbreite und Anfragen | unbegrenzt für statische Dateien |
+| Builds | 500 pro Monat |
+| HTTPS | inklusive, auch für `*.pages.dev` |
+| Umgebungsvariablen | werden beim Build in die Web-App eingebettet |
+
+Auch hier gilt: Die genauen Zahlen können sich ändern; prüfe sie bei Bedarf auf `developers.cloudflare.com/pages/platform/limits`. Ein Push auf `main` löst einen Build aus; für SquadSpot reichen die Gratis-Kontingente weit aus.
 
 ---
 
@@ -82,15 +103,8 @@ Wenn du das überspringst, funktioniert die App trotzdem; alte Zeilen bleiben da
    - **Enable Email provider** einschalten.
    - **Confirm email** ausschalten. Wichtig: Sonst bekommt die App nach der Registrierung keine Sitzung und zeigt einen Hinweis.
    - Speichern.
-3. Links auf **Authentication → URL Configuration**:
-   - **Site URL:** `https://<dein-github-name>.github.io/squadspot/`  
-     (Beispiel: `https://arien-dev.github.io/squadspot/`). Ersetze `<dein-github-name>` durch deinen GitHub-Namen. Die Adresse muss auf `/` enden.
-   - **Redirect URLs:** nacheinander hinzufügen:
-     - `https://<dein-github-name>.github.io/squadspot/**`
-     - `http://localhost:3000/**` (nur nötig, wenn du die Web-App später lokal startest)
-   - Speichern.
 
-Wozu das gut ist: Der Link in der „Passwort vergessen“-E-Mail öffnet die Web-App. Dort erscheint dann das Formular **„Neues Passwort“**. Die Android- und iOS-App nutzen dieselbe Seite zum Zurücksetzen.
+> Die **URL Configuration** (Site URL und Redirect URLs) trägst du in **Schritt 5c** ein, sobald deine Cloudflare-Adresse feststeht.
 
 ### E-Mail-Versand für Passwort-Reset (SMTP)
 
@@ -111,16 +125,18 @@ Ohne eigenen SMTP funktionieren Registrierung und Anmeldung normal; nur Passwort
 2. Notiere dir zwei Werte:
    - **Project URL** – steht unter **Data API** (in älteren Dashboards unter **API**), sieht aus wie `https://abcdefghijklmnop.supabase.co`
    - **Publishable key** – steht unter **API Keys**, beginnt mit `sb_publishable_...`. In älteren Dashboards heißt er **anon public** (Reiter „Legacy anon, service_role API keys“) und beginnt mit `eyJ...`.
-3. Trage als `SUPABASE_ANON_KEY` den **Publishable key** ein. Der Name der Variable bleibt aus Kompatibilitätsgründen gleich. Falls eine ältere App-Version damit Probleme meldet, funktioniert vorübergehend der Legacy-`anon public`-Key (`eyJ...`); Supabase kündigt die Legacy-Schlüssel Anfang 2027 an.
+3. Den **Publishable key** trägst du überall als `SUPABASE_ANON_KEY` bzw. `VITE_SUPABASE_ANON_KEY` ein. Der Name der Variablen bleibt aus Kompatibilitätsgründen gleich. Falls eine ältere App-Version damit Probleme meldet, funktioniert vorübergehend der Legacy-`anon public`-Key (`eyJ...`); Supabase kündigt die Legacy-Schlüssel Anfang 2027 an.
 4. Diese zwei Werte sind **öffentlich**. Sie dürfen in der Web-App und in der App stecken; die Sicherheitsregeln (RLS) schützen die Daten.
 
-> **Niemals** den **service_role**-Key oder einen **`sb_secret_...`**-Key in eine App, eine Webseite, eine GitHub-Variable oder eine Nachricht kopieren. Der umgeht alle Sicherheitsregeln. SquadSpot braucht ihn nirgends.
+> **Niemals** den **service_role**-Key oder einen **`sb_secret_...`**-Key in eine App, eine Webseite, eine Cloudflare- oder GitHub-Variable oder eine Nachricht kopieren. Der umgeht alle Sicherheitsregeln. SquadSpot braucht ihn nirgends.
 
 ---
 
-## Schritt 5: GitHub konfigurieren (Web-App und Apps)
+## Schritt 5: GitHub und Cloudflare Pages konfigurieren
 
-### 5a. Repository-Variablen anlegen
+### 5a. GitHub-Repository-Variablen anlegen
+
+Diese Variablen gelten für die Android- und iOS-Builds, die CI und den Keep-Alive-Ping. Die Web-App auf Cloudflare Pages braucht dieselben Supabase-Werte zusätzlich in Cloudflare (Schritt 5b).
 
 1. Öffne das Repository auf GitHub im Browser: `https://github.com/arien-dev/squadspot`.
 2. Tippe auf **Settings → Secrets and variables → Actions**.
@@ -133,34 +149,54 @@ Ohne eigenen SMTP funktionieren Registrierung und Anmeldung normal; nur Passwort
 
 Die Workflows lesen diese Variablen automatisch aus. Deshalb musst du keine Geheimnisse ins Repository schreiben.
 
-### 5b. GitHub Pages für die Web-App einschalten
+### 5b. Web-App auf Cloudflare Pages veröffentlichen
 
-1. Im Repository **Settings → Pages**.
-2. Unter **Build and deployment → Source** die Option **GitHub Actions** wählen (nicht „Deploy from a branch“).
-3. Fertig – die Web-App wird beim nächsten Lauf von „Web CI“ automatisch veröffentlicht.
+1. Öffne in Safari `https://dash.cloudflare.com` und melde dich an – oder erstelle ein kostenloses Cloudflare-Konto (keine Kreditkarte nötig).
+2. In der Seitenleiste **Workers & Pages** öffnen (je nach Dashboard-Version unter **Compute (Workers)**) → **Create** → Reiter **Pages** → **Connect to Git** (bzw. „Import an existing Git repository“).
+3. Verbinde GitHub und wähle das Repository `squadspot` (oder deinen Fork) → **Begin setup**.
+4. **Project name:** ein eindeutiger Name, z. B. `squadspot-max`. Der Name ist weltweit auf `pages.dev` vergeben; wenn er belegt ist, hänge etwas an (z. B. `squadspot-max-2026`). Deine Adresse wird `https://<projektname>.pages.dev`.
+5. **Production branch:** `main`.
+6. **Framework preset:** `Vite`. Prüfe bzw. setze unter **Build settings** (ggf. **Advanced**):
+   - **Root directory:** `apps/web`
+   - **Build command:** `npm run build`
+   - **Build output directory:** `dist`
 
-### 5c. Web-App veröffentlichen
+   Die Abhängigkeiten aus `package-lock.json` installiert Cloudflare vor dem Build automatisch.
+7. **Environment variables** (im Abschnitt „Environment variables“; später unter **Settings → Variables and Secrets**): für Production eintragen:
+   - `VITE_SUPABASE_URL` = Project URL aus Schritt 4
+   - `VITE_SUPABASE_ANON_KEY` = Publishable key aus Schritt 4
+   - `NODE_VERSION` = `22` (wichtig: Vite 7 braucht Node 22; ohne diesen Wert kann der Build mit einer zu alten Node-Version fehlschlagen)
+8. **Save and Deploy** tippen. Der erste Build dauert 1–3 Minuten. Im Build-Log steht am Ende ein grüner Haken; oben steht deine Adresse `https://<projektname>.pages.dev`.
+9. Öffne die Adresse in Safari. Du solltest die Anmeldeseite mit „Wo ist dein Squad?“ sehen.
 
-1. Im Repository **Actions** öffnen.
-2. Links **Web CI** wählen → **Run workflow** → Branch `main` → **Run workflow**.
-3. Nach etwa 1–2 Minuten ist der Lauf grün. Die Seite ist erreichbar unter:
-   `https://<dein-github-name>.github.io/squadspot/`
-4. Öffne die Adresse in Safari. Du solltest die Anmeldeseite mit „Wo ist dein Squad?“ sehen.
+Wichtig:
 
-Ab jetzt wird die Web-App bei jedem Push auf `main` automatisch neu gebaut und veröffentlicht. Wenn du nur die Supabase-Variablen änderst, starte **Web CI** einfach erneut über **Run workflow**.
+- Jeder Push auf `main` baut und veröffentlicht die Web-App automatisch neu. Cloudflare Pages ist dein Hosting; GitHub Pages wird nicht verwendet.
+- Vite bettet `VITE_SUPABASE_URL` und `VITE_SUPABASE_ANON_KEY` beim Build in die App ein. Wenn du die Variablen in Cloudflare änderst oder nachträgst, reicht Speichern nicht: Öffne **Deployments**, tippe beim neuesten Production-Deployment auf das Menü (⋯) → **Retry deployment** (oder pushe einen neuen Commit auf `main`).
+- Fehlt eine der beiden Supabase-Variablen, baut Cloudflare trotzdem; die Seite zeigt dann „Noch nicht mit Supabase verbunden“.
+- Die GitHub-Variablen aus 5a liest Cloudflare nicht. Die Supabase-Werte müssen in Cloudflare ebenfalls eingetragen sein.
 
-**Ohne Variablen** baut die Web-App trotzdem und zeigt die Seite „Noch nicht mit Supabase verbunden“. Das ist der Hinweis, dass `SUPABASE_URL`/`SUPABASE_ANON_KEY` fehlen oder der Workflow vor dem Anlegen der Variablen lief.
+### 5c. Cloudflare-Adresse in Supabase eintragen
+
+1. Im Supabase-Dashboard links auf **Authentication → URL Configuration**.
+2. **Site URL:** `https://<projektname>.pages.dev/` (genau deinen Namen aus 5b einsetzen; die Adresse muss auf `/` enden).
+3. **Redirect URLs:** nacheinander hinzufügen:
+   - `https://<projektname>.pages.dev/**`
+   - `http://localhost:3000/**` (nur nötig, wenn du die Web-App später lokal startest)
+4. Speichern.
+
+Wozu das gut ist: Der Link in der „Passwort vergessen“-E-Mail öffnet die Web-App auf Cloudflare. Dort erscheint dann das Formular **„Neues Passwort“**. Die Android- und iOS-App nutzen dieselbe Seite zum Zurücksetzen. Wenn du später eine eigene Domain an Cloudflare hängst, trage sie hier zusätzlich ein und setze die Site URL auf die neue Adresse.
 
 ### 5d. Keep-Alive-Ping starten
 
-1. **Actions → Supabase Keep-Alive → Run workflow**.
+1. Im GitHub-Repository **Actions → Supabase Keep-Alive → Run workflow**.
 2. Der Lauf sollte grün sein und `Supabase response: HTTP 200` zeigen. Damit pingt GitHub die Datenbank ab jetzt täglich.
 
 ---
 
 ## Schritt 6: Testen
 
-1. Öffne die Web-App (`https://<dein-github-name>.github.io/squadspot/`).
+1. Öffne die Web-App (`https://<projektname>.pages.dev/`).
 2. Tippe auf **Registrieren**, gib Anzeigename, E-Mail und ein Passwort mit mindestens 8 Zeichen ein → **Konto erstellen**. Du landest direkt auf der Karte.
 3. Erstelle einen Squad (z. B. „Freitagsrunde“). Der 6-stellige Code wird angezeigt; mit „Kopieren“ in die Zwischenablage.
 4. Öffne die Web-App in einem privaten Tab (oder einem anderen Browser) und registriere ein zweites Konto. Tippe auf **Beitreten**, gib den Code ein → beide Konten sehen sich in der Mitgliederliste.
@@ -185,7 +221,9 @@ Die iOS-App wird in der CI ohne Signierung gebaut (nur als Kompilierprüfung). U
 
 ## Wie es weitergeht
 
-- **Neues Projekt, gleiche Schritte:** Du kannst die SQL-Datei jederzeit in einem weiteren Supabase-Projekt ausführen und die Variablen in einem Fork anpassen.
+- **GitHub Pages aufräumen (falls früher aktiv):** In den GitHub-Repository-Einstellungen unter **Settings → Pages** die Quelle entfernen bzw. Pages deaktivieren. In Supabase unter **Authentication → URL Configuration** alte `github.io`-Einträge löschen, damit Reset-Links nur noch auf die Cloudflare-Adresse zeigen.
+- **Eigene Domain (optional):** Im Cloudflare-Pages-Projekt unter **Custom domains** eine Domain hinzufügen. Danach in Supabase unter **URL Configuration** die Site URL und Redirect URLs auf die neue Adresse umstellen. Ein neuer Build ist dafür nicht nötig, weil die App absolute Pfade ab `/` nutzt.
+- **Neues Projekt, gleiche Schritte:** Du kannst die SQL-Datei jederzeit in einem weiteren Supabase-Projekt ausführen, die Variablen in GitHub und Cloudflare anpassen und ein neues Cloudflare-Pages-Projekt mit demselben Repository verbinden.
 - **Lokal entwickeln (mit PC/Mac):**
   - Web: `apps/web/.env.local` mit `VITE_SUPABASE_URL` und `VITE_SUPABASE_ANON_KEY`, dann `npm ci && npm run dev`.
   - Android: `SUPABASE_URL` und `SUPABASE_ANON_KEY` als Gradle-Property oder Umgebungsvariable.
@@ -198,7 +236,10 @@ Die iOS-App wird in der CI ohne Signierung gebaut (nur als Kompilierprüfung). U
 
 | Problem | Ursache / Lösung |
 |---|---|
-| Web zeigt „Noch nicht mit Supabase verbunden“ | `SUPABASE_URL`/`SUPABASE_ANON_KEY` fehlen oder der Workflow lief vor dem Anlegen. Variablen prüfen, **Actions → Web CI → Run workflow**. |
+| Web zeigt „Noch nicht mit Supabase verbunden“ | `VITE_SUPABASE_URL` und/oder `VITE_SUPABASE_ANON_KEY` fehlen im Cloudflare-Pages-Projekt (**Settings → Variables and Secrets**) oder wurden nach dem letzten Build geändert. Variablen prüfen, dann **Deployments → ⋯ → Retry deployment**. Die GitHub-Variablen gelten nur für CI und Apps, nicht für Cloudflare. |
+| Cloudflare-Build schlägt fehl (z. B. „Unsupported engine“ oder „vite: not found“) | Unter **Settings → Builds & deployments** prüfen: Root directory `apps/web`, Build command `npm run build`, Build output directory `dist`. Zusätzlich `NODE_VERSION=22` setzen (Vite 7 braucht Node 22). Das Build-Log zeigt die genaue Ursache. |
+| Cloudflare-Seite zeigt 404 oder bleibt leer | Build output directory muss `dist` sein (bei Root directory `apps/web`). Nach der Korrektur **Retry deployment** tippen. |
+| Passwort-Reset-Link öffnet eine falsche oder nicht erreichbare Seite | In Supabase unter **Authentication → URL Configuration** Site URL und Redirect URLs auf `https://<projektname>.pages.dev/` bzw. `https://<projektname>.pages.dev/**` setzen (Schritt 5c). Nach einer eigenen Domain ebenfalls anpassen. |
 | Nach Registrierung: „Konto erstellt. Bestätige die E-Mail-Adresse …“ | **Confirm email** ist noch an. Authentication → Sign In / Providers → Email → Confirm email ausschalten → speichern. Die E-Mail kann trotzdem bestätigt werden; danach Anmeldung möglich. |
 | „Diese E-Mail-Adresse wird bereits verwendet.“ | Konto existiert schon. Anmelden oder anderes Konto verwenden. |
 | „Keine Berechtigung …“ oder Datenbankfehler | Migration wurde nicht (vollständig) ausgeführt. SQL-Datei komplett kopieren und erneut im SQL Editor ausführen. |
@@ -209,12 +250,13 @@ Die iOS-App wird in der CI ohne Signierung gebaut (nur als Kompilierprüfung). U
 | Android: Karte bleibt grau | `MAPS_API_KEY` fehlt oder ist nicht für Paket `de.ariendev.squadspot` + SHA-1 freigegeben. |
 | Standort anderer Mitglieder erscheint nicht | Das Mitglied muss in der Android-/iOS-App „Live“ teilen, einen frischen Standort senden und im selben Squad sein. Die Web-App zeigt keine pausierten Mitglieder als Pin. |
 | Karte/Liste aktualisiert sich verzögert | Realtime ist kostenlos begrenzt; die App lädt spätestens nach 60 Sekunden automatisch neu. |
-| GitHub Pages zeigt 404 oder Web CI meldet „GitHub Pages not enabled“ | **Settings → Pages → Source: GitHub Actions** wählen und **Web CI** auf `main` erneut laufen lassen (der Build bleibt grün, bis Pages eingeschaltet ist). Die Adresse muss auf `/squadspot/` enden. |
-| „Supabase Keep-Alive“ ist rot | `SUPABASE_URL`/`SUPABASE_ANON_KEY` fehlen oder sind falsch (HTTP 401). Variablen korrigieren und Workflow neu starten. |
+| „Supabase Keep-Alive“ ist rot | `SUPABASE_URL`/`SUPABASE_ANON_KEY` fehlen in den GitHub-Variablen oder sind falsch (HTTP 401). Variablen korrigieren und Workflow neu starten. |
 
 ## Testprotokoll
 
 - [ ] Migration im SQL Editor: „Success. No rows returned“; Tabellen `profiles`, `squads`, `locations` vorhanden.
+- [ ] Cloudflare Pages: erster Build grün, Web-App unter `https://<projektname>.pages.dev/` per HTTPS erreichbar, nach Reload bleibt die Sitzung erhalten.
+- [ ] Cloudflare Pages: Variable testweise ändern → „Retry deployment“ → neue Werte sind in der Web-App aktiv.
 - [ ] Registrierung in der Web-App legt sofort eine Sitzung an und zeigt die Karte.
 - [ ] Zweites Konto tritt per Code bei; beide sehen sich in der Mitgliederliste.
 - [ ] Konto A lädt in der Android-App einen Standort hoch → Konto B sieht den Pin in App und Web; Konto A pausiert → Pin verschwindet.
@@ -223,4 +265,3 @@ Die iOS-App wird in der CI ohne Signierung gebaut (nur als Kompilierprüfung). U
 - [ ] Fremdes Konto ohne gemeinsamen Squad sieht keine Profile, Squads oder Standorte (in der Web-Konsole oder per App-Test nicht sichtbar).
 - [ ] Zwei Konten in einem gemeinsamen Squad: Ein Konto kann per Konsole weder E-Mail noch `active_squad_ids` des anderen lesen und dessen andere Squads nicht ohne Code beitreten (direkter `profiles`-Select liefert nur die eigene Zeile; `get_squad_members` liefert keine E-Mail und keine Squad-IDs).
 - [ ] Keep-Alive-Workflow: `HTTP 200`.
-- [ ] GitHub Pages: Web-App unter `https://<dein-github-name>.github.io/squadspot/` erreichbar, nach Reload bleibt die Sitzung erhalten.

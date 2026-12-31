@@ -1,6 +1,6 @@
 # SquadSpot — Architektur
 
-SquadSpot ist ein Monorepo mit zwei nativen Clients, einer Web-App und einem gemeinsamen Backend. Es gibt keinen eigenen Anwendungsserver: **Supabase** (kostenloser Tarif) liefert Postgres, Auth (E-Mail/Passwort) und Realtime. Die Sicherheitsgrenze sind Row-Level-Security-Regeln in Postgres. Schreibende Squad- und Standortaktionen laufen über `SECURITY DEFINER`-RPCs; die Clients lesen nur, was die RLS-Regeln erlauben. Remote-Push (FCM/APNs) gibt es nicht mehr.
+SquadSpot ist ein Monorepo mit zwei nativen Clients, einer Web-App und einem gemeinsamen Backend. Es gibt keinen eigenen Anwendungsserver: **Supabase** (kostenloser Tarif) liefert Postgres, Auth (E-Mail/Passwort) und Realtime; die statische Web-App wird über **Cloudflare Pages** (kostenloser Tarif) ausgeliefert. Die Sicherheitsgrenze sind Row-Level-Security-Regeln in Postgres. Schreibende Squad- und Standortaktionen laufen über `SECURITY DEFINER`-RPCs; die Clients lesen nur, was die RLS-Regeln erlauben. Remote-Push (FCM/APNs) gibt es nicht mehr.
 
 ## Überblick
 
@@ -9,7 +9,7 @@ SquadSpot ist ein Monorepo mit zwei nativen Clients, einer Web-App und einem gem
 │ Android (Kotlin)     │        │ iOS (SwiftUI)        │        │ Web (React/Vite)     │
 │ Compose · Hilt       │        │ @Observable · MVVM   │        │ @supabase/supabase-js│
 │ supabase-kt 3.0.3    │        │ supabase-swift 2.56  │        │ Leaflet + OSM        │
-│ Glance Widget        │        │ WidgetKit Extension  │        │ GitHub Pages         │
+│ Glance Widget        │        │ WidgetKit Extension  │        │ Cloudflare Pages     │
 └──────────┬───────────┘        └──────────┬───────────┘        └──────────┬───────────┘
            │ HTTPS (PostgREST, Auth, Realtime WSS) gescoped durch RLS      │
            ▼                               ▼                               ▼
@@ -22,7 +22,7 @@ SquadSpot ist ein Monorepo mit zwei nativen Clients, einer Web-App und einem gem
 └───────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Die **Web-App** (`apps/web`) nutzt dasselbe Backend über `@supabase/supabase-js`, wird kostenlos über GitHub Pages ausgeliefert und schreibt nur Squads (per RPC). Sie liest Profile, Squads und Standorte und schreibt niemals Standorte.
+Die **Web-App** (`apps/web`) nutzt dasselbe Backend über `@supabase/supabase-js`, wird kostenlos über Cloudflare Pages ausgeliefert und schreibt nur Squads (per RPC). Sie liest Profile, Squads und Standorte und schreibt niemals Standorte.
 
 ## Entscheidungen mit Tragweite
 
@@ -149,7 +149,7 @@ Die Distanz wird nur zwischen zwei sichtbaren Pins berechnet (Haversine bzw. `CL
 - **Schreiben:** `lib/squads.ts` ruft nur `create_squad` und `join_squad` auf. Es gibt keine Konto-Löschung, kein Verlassen und kein Umbenennen im Web.
 - **Karte:** `components/MapPanel.tsx` erstellt die Leaflet-Karte einmal, pflegt Marker als `divIcon` mit Initialen, Status-Punkt und Puls-Ring bei Update < 2 Min., passt den Ausschnitt pro Squad einmalig an und zentriert auf ein ausgewähltes Mitglied. Kacheln werden per CSS-Filter monochrom (hell) bzw. invertiert (dunkel) dargestellt.
 - **UI:** `AuthView` (Anmelden/Registrieren/Passwort-Reset), `ResetPasswordView` (Neues Passwort), `Dashboard` (Kopfzeile, Seitenpanel mit Squad-Auswahl, Invite-Code-Kopieren, Mitgliederliste, Formulare) und `ConfigMissing` (Einrichtungsseite, wenn URL/Key fehlen). Standort-Teilen ist in der UI deutlich als App-Funktion markiert; der Browser fragt nie nach dem Standort.
-- **Hosting:** GitHub Pages über `.github/workflows/web-ci.yml`; relative Asset-Pfade (`base: './'`) für Project Sites unter `/squadspot/`.
+- **Hosting:** Cloudflare Pages (Free) über die Git-Integration: Jeder Push auf `main` baut `apps/web` mit `npm run build` (Root `apps/web`, Ausgabe `dist`, `NODE_VERSION=22`) und liefert die statischen Dateien unter `https://<projektname>.pages.dev` oder einer eigenen Domain aus; absolute Asset-Pfade (`base: '/'`). `VITE_SUPABASE_URL` und `VITE_SUPABASE_ANON_KEY` sind im Pages-Projekt hinterlegt (Vite bettet sie beim Build ein; nach Änderung „Retry deployment“). `.github/workflows/web-ci.yml` prüft nur Tests und Build.
 
 ## Widget-Snapshot
 
@@ -176,7 +176,7 @@ Payloads enthalten keine Koordinaten und verlassen das Gerät nicht. Android zei
 - **SQL-Tests:** `shared/supabase/tests/run-tests.mjs` führt die Migration in PGlite aus und prüft 84 Fälle (Trigger, Grants, RLS, RPCs inklusive `get_squad_members`, Limits, Owner-Übergabe, Kontolöschung, Idempotenz).
 - **Schreiblast:** Ein bewegter Client ruft `publish_location` etwa alle 10–15 Sekunden auf. Das ist ein einzelnes Upsert pro Nutzer; die RLS-Abfragen betreffen nur die eigene Squad-Blase.
 - **Aufräumen:** `expires_at` blendet Standorte nach 24 Stunden sofort aus (RLS). Ein optionaler pg_cron-Job (in der Migration eingerichtet, falls pg_cron verfügbar ist) löscht abgelaufene Zeilen danach.
-- **Free-Tarif:** Supabase pausiert Projekte nach 7 Tagen ohne Datenbankanfrage. `.github/workflows/keepalive.yml` sendet täglich einen leichten `profiles`-Select mit dem Publishable/anon key im `apikey`-Header (RLS liefert 0 Zeilen, HTTP 200). Ein pausiertes Projekt lässt sich im Dashboard kostenlos wiederherstellen. Free-Projekte haben keine Backups.
+- **Free-Tarif:** Supabase pausiert Projekte nach 7 Tagen ohne Datenbankanfrage. `.github/workflows/keepalive.yml` sendet täglich einen leichten `profiles`-Select mit dem Publishable/anon key im `apikey`-Header (RLS liefert 0 Zeilen, HTTP 200). Ein pausiertes Projekt lässt sich im Dashboard kostenlos wiederherstellen. Free-Projekte haben keine Backups. Die Web-App liefert Cloudflare Pages im Free-Tarif ohne Kreditkarte aus (500 Builds pro Monat, unbegrenzte Bandbreite für statische Dateien); GitHub bleibt Repository und CI.
 - **Rate-Limits:** Supabase Auth hat eigene Grenzen (Registrierung, Passwort-Reset, E-Mail-Versand). Der eingebaute Test-Mailversand liefert nur an Team-Adressen des Supabase-Projekts; für Passwort-Reset-Mails an andere Nutzer muss ein eigener SMTP-Anbieter hinterlegt werden (Authentication → SMTP Settings, z. B. Brevo/Resend mit kostenlosem Kontingent).
 - **Fehlerverhalten:** Standort-Uploads und Widget-Refreshes sind „best effort“ und werden beim nächsten Fix bzw. Timer wiederholt. Auth- und Squad-Aktionen zeigen deutsche Fehlermeldungen und blockieren Doppelklicks über einen Pending-Zustand. Ein fehlgeschlagener Upload hinterlässt kein als „live“ markiertes altes Dokument, weil der Status zusätzlich aus `updated_at` berechnet wird.
 

@@ -8,10 +8,11 @@ Diese Checkliste führt von einem frischen Supabase-Projekt zu einer veröffentl
 - [ ] SQL-Migration `shared/supabase/migrations/0001_init.sql` im SQL Editor ausführen („Success. No rows returned“); Tabellen `profiles`, `squads`, `locations` prüfen.
 - [ ] Optional pg_cron unter **Database → Extensions** aktivieren und die Migration erneut ausführen (Aufräumjob für abgelaufene Standorte).
 - [ ] **Authentication → Sign In / Providers → Email:** Anbieter aktiv, **Confirm email aus**.
-- [ ] **Authentication → URL Configuration:** Site URL = Web-App-URL (`https://<user>.github.io/squadspot/`), Redirect URLs = `https://<user>.github.io/squadspot/**` und ggf. `http://localhost:3000/**`.
 - [ ] Auth-Rate-Limits prüfen und unter **Authentication → SMTP Settings** eigenen SMTP-Versand eintragen (z. B. Brevo/Resend); der eingebaute Test-Mailversand liefert nur an Team-Adressen des eigenen Supabase-Projekts, nicht an Freunde.
-- [ ] GitHub-Variablen `SUPABASE_URL`, `SUPABASE_ANON_KEY` (Publishable key `sb_publishable_...` oder Legacy `anon public`; für Android zusätzlich `MAPS_API_KEY`) unter **Settings → Secrets and variables → Actions → Variables** anlegen. Keinen `service_role`-Key und keinen `sb_secret_...`-Key hinterlegen.
-- [ ] **Settings → Pages → Source: GitHub Actions**; **Actions → Web CI → Run workflow** (main) → Web-App unter `https://<user>.github.io/squadspot/` erreichbar.
+- [ ] GitHub-Variablen `SUPABASE_URL`, `SUPABASE_ANON_KEY` (Publishable key `sb_publishable_...` oder Legacy `anon public`; für Android zusätzlich `MAPS_API_KEY`) unter **Settings → Secrets and variables → Actions → Variables** anlegen. Keinen `service_role`-Key und keinen `sb_secret_...`-Key hinterlegen. Die Variablen versorgen Apps, CI und Keep-Alive, nicht Cloudflare Pages.
+- [ ] **Cloudflare Pages** (Free, keine Kreditkarte): Auf [dash.cloudflare.com](https://dash.cloudflare.com) unter **Workers & Pages → Create → Pages → Connect to Git** das Repository `squadspot` verbinden. **Project name** z. B. `squadspot-max` (weltweit eindeutig, ergibt `https://<projektname>.pages.dev`), **Production branch** `main`, **Root directory** `apps/web`, Framework preset `Vite`, **Build command** `npm run build`, **Build output directory** `dist`; unter **Environment variables** (Production) `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` und `NODE_VERSION=22` setzen → **Save and Deploy** → Web-App unter `https://<projektname>.pages.dev/` erreichbar.
+- [ ] **Authentication → URL Configuration:** Site URL = Cloudflare-Adresse (`https://<projektname>.pages.dev/`), Redirect URLs = `https://<projektname>.pages.dev/**` und ggf. `http://localhost:3000/**`. Nach einer eigenen Domain ebenfalls anpassen.
+- [ ] Cloudflare-Variablen geändert bzw. ergänzt → **Deployments → ⋯ → Retry deployment** (Vite bettet die Supabase-Werte beim Build ein).
 - [ ] **Actions → Supabase Keep-Alive → Run workflow** → `HTTP 200`; täglicher Ping verhindert das Pausieren nach 7 Tagen Inaktivität.
 - [ ] SQL-Tests lokal/CI grün: `cd shared/supabase/tests && npm ci && npm test` (84 Fälle).
 - [ ] **[manuell]** Backups: Im Free-Tarif nicht enthalten. Vor einem öffentlichen Start entscheiden, ob ein kostenpflichtiger Tarif mit Backups nötig ist; andernfalls Export über **Database → Backups** (nur bei bezahlten Tarifen) bzw. regelmäßiger `pg_dump` einplanen.
@@ -56,7 +57,7 @@ Diese Checkliste führt von einem frischen Supabase-Projekt zu einer veröffentl
 
 ## 5. Store-Unterlagen und Recht
 
-- [ ] **[manuell]** Datenschutzerklärung mit erreichbarer Kontaktadresse veröffentlichen (URL in beiden Stores); Supabase und GitHub als Auftragsverarbeiter/Drittanbieter nennen.
+- [ ] **[manuell]** Datenschutzerklärung mit erreichbarer Kontaktadresse veröffentlichen (URL in beiden Stores); Supabase (Backend), Cloudflare (Hosting der Web-App) und GitHub (Repository/CI) als Auftragsverarbeiter/Drittanbieter sowie OpenStreetMap-Kacheln (Web-Karte) nennen.
 - [ ] **[manuell]** Nutzungsbedingungen/Community-Regeln prüfen (Standortteilen unter Freunden, Missbrauchsmeldung).
 - [ ] App-Titel, Untertitel, Beschreibung, Keywords, Screenshots (Deutsch, ggf. Englisch) und Altersfreigabe festlegen.
 - [ ] Namens-/Markenrechte für „SquadSpot“ klären; Bundle IDs und App-Name sind konsistent.
@@ -112,7 +113,7 @@ Diese Checkliste führt von einem frischen Supabase-Projekt zu einer veröffentl
 - [ ] Die Web-App fragt nie nach dem Standort und schreibt keine Standort-Zeilen; Hinweis „Standort teilen nur in der App“ ist sichtbar.
 - [ ] Heller/dunkler Modus (Systemeinstellung), Desktop und schmales Fenster/Smartphone (Karte oben, Panel darunter), Tastaturbedienung der Formulare und Mitgliederzeilen.
 - [ ] Seite neu laden: Sitzung bleibt erhalten; abgelaufene/ungültige Konfiguration zeigt eine verständliche Meldung.
-- [ ] GitHub-Pages-Deploy unter `https://<user>.github.io/squadspot/` (relative Assets, HTTPS) und Kartenkacheln von OpenStreetMap inklusive Attribution sichtbar.
+- [ ] Cloudflare-Pages-Deploy unter `https://<projektname>.pages.dev/` (HTTPS, absolute Assets) und Kartenkacheln von OpenStreetMap inklusive Attribution sichtbar; fehlende Supabase-Variablen zeigen die Einrichtungsseite, nach Ergänzen und „Retry deployment“ die Anmeldeseite.
 
 ### Qualität und Darstellung
 
