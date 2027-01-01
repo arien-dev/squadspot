@@ -43,6 +43,11 @@ class AuthRepository @Inject constructor(
         runCatching { widgetRefresher.refresh() }
     }
 
+    suspend fun signInWithGoogle() {
+        auth.signInWithGoogle()
+        runCatching { widgetRefresher.refresh() }
+    }
+
     suspend fun sendPasswordReset(email: String) {
         auth.sendPasswordReset(normalizeEmail(email))
     }
@@ -61,18 +66,21 @@ class AuthRepository @Inject constructor(
      * and deletes the auth user, (3) clear all local state.
      */
     suspend fun deleteAccount(password: String) {
-        require(password.isNotEmpty()) { "Bitte gib dein Passwort ein." }
         auth.requireUid()
-        val email = auth.currentEmail
-            ?: throw UserFacingException("Das Konto hat keine E-Mail-Adresse.")
+        // Accounts created with Google have no password to re-authenticate.
+        if (auth.hasEmailIdentity) {
+            require(password.isNotEmpty()) { "Bitte gib dein Passwort ein." }
+            val email = auth.currentEmail
+                ?: throw UserFacingException("Das Konto hat keine E-Mail-Adresse.")
 
-        try {
-            auth.signIn(email, password)
-        } catch (error: RestException) {
-            if (error is AuthRestException && error.error == "invalid_credentials") {
-                throw UserFacingException("Das Passwort ist falsch.")
+            try {
+                auth.signIn(email, password)
+            } catch (error: RestException) {
+                if (error is AuthRestException && error.error == "invalid_credentials") {
+                    throw UserFacingException("Das Passwort ist falsch.")
+                }
+                throw error
             }
-            throw error
         }
 
         try {

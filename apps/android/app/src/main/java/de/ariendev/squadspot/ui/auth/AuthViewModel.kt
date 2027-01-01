@@ -80,6 +80,18 @@ class AuthViewModel @Inject constructor(
         }
     }
 
+    fun signInWithGoogle() {
+        if (_uiState.value.isLoading) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, error = null, info = null) }
+            runCatching { authRepository.signInWithGoogle() }
+                .onSuccess { _uiState.update { it.copy(isLoading = false) } }
+                .onFailure { throwable ->
+                    _uiState.update { it.copy(isLoading = false, error = throwable.toUserMessage()) }
+                }
+        }
+    }
+
     fun sendPasswordReset() {
         val email = _uiState.value.email
         if (email.isBlank() || !email.contains("@")) {

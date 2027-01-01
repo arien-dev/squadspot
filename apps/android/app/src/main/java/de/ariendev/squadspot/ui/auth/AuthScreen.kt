@@ -42,6 +42,7 @@ import de.ariendev.squadspot.ui.components.GlassCard
 import de.ariendev.squadspot.ui.components.InfoBanner
 import de.ariendev.squadspot.ui.components.PillSelector
 import de.ariendev.squadspot.ui.components.PrimaryButton
+import de.ariendev.squadspot.ui.components.SecondaryButton
 import de.ariendev.squadspot.ui.components.SquadTextField
 import de.ariendev.squadspot.ui.theme.LocalSquadColors
 
@@ -100,6 +101,20 @@ fun AuthScreen(viewModel: AuthViewModel = hiltViewModel()) {
 
         Spacer(Modifier.height(16.dp))
         GlassCard(contentPadding = 20.dp) {
+            SecondaryButton(
+                text = "Mit Google anmelden",
+                onClick = viewModel::signInWithGoogle,
+                enabled = !state.isLoading,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "ODER MIT E-MAIL",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textTertiary,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.height(10.dp))
             if (state.mode == AuthMode.REGISTER) {
                 SquadTextField(
                     value = state.displayName,

@@ -85,6 +85,7 @@ fun SettingsScreen(
     }
 
     val busy = state.isSaving || state.isDeleting
+    val requiresPassword = viewModel.requiresPassword
     val pausedNow = user.isPausedAt()
     val modeChoice = ModeChoice.entries.first { it.forProfile(user) == it }
     val status = when {
@@ -293,17 +294,25 @@ fun SettingsScreen(
                         color = colors.textSecondary,
                     )
                     Spacer(Modifier.height(14.dp))
-                    SquadTextField(
-                        value = deletePassword,
-                        onValueChange = { deletePassword = it },
-                        label = "Passwort bestätigen",
-                        enabled = !state.isDeleting,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            keyboardType = KeyboardType.Password,
-                            imeAction = ImeAction.Done,
-                        ),
-                    )
+                    if (requiresPassword) {
+                        SquadTextField(
+                            value = deletePassword,
+                            onValueChange = { deletePassword = it },
+                            label = "Passwort bestätigen",
+                            enabled = !state.isDeleting,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done,
+                            ),
+                        )
+                    } else {
+                        Text(
+                            text = "Dein Konto ist mit Google verknüpft. Beim Löschen wird die Verbindung zu Google getrennt.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textSecondary,
+                        )
+                    }
                     if (state.error != null) {
                         Spacer(Modifier.height(10.dp))
                         ErrorBanner(state.error.orEmpty())
@@ -313,7 +322,7 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(
                     onClick = { viewModel.deleteAccount(deletePassword) },
-                    enabled = !state.isDeleting && deletePassword.isNotEmpty(),
+                    enabled = !state.isDeleting && (!requiresPassword || deletePassword.isNotEmpty()),
                 ) {
                     Text(
                         text = if (state.isDeleting) "Löscht …" else "Endgültig löschen",
