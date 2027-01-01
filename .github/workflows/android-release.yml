@@ -99,13 +99,13 @@ jobs:
       - name: Name the APK
         id: apk
         run: |
-          mkdir -p ../dist
+          mkdir -p "$GITHUB_WORKSPACE/apps/android/dist"
           APK="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$APK" ]; then
             APK="$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)"
           fi
-          OUT="../dist/SquadSpot.${{ steps.release.outputs.safe_tag }}.apk"
-          cp "$APK" "$OUT"
+          OUT="apps/android/dist/SquadSpot.${{ steps.release.outputs.safe_tag }}.apk"
+          cp "$APK" "$GITHUB_WORKSPACE/$OUT"
           echo "path=$OUT" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK artifact
