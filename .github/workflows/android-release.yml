@@ -99,15 +99,17 @@ jobs:
       - name: Name the APK
         id: apk
         run: |
-          mkdir -p "$GITHUB_WORKSPACE/apps/android/dist"
           APK="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$APK" ]; then
             APK="$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)"
           fi
-          OUT="apps/android/dist/SquadSpot.${{ steps.release.outputs.safe_tag }}.apk"
-          cp "$APK" "$GITHUB_WORKSPACE/$OUT"
-          echo "path=$OUT" >> "$GITHUB_OUTPUT"
+          OUT_NAME="SquadSpot.${{ steps.release.outputs.safe_tag }}.apk"
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$APK" "$GITHUB_WORKSPACE/dist/$OUT_NAME"
+          echo "path=dist/$OUT_NAME" >> "$GITHUB_OUTPUT"
 
+      # upload-artifact and action-gh-release resolve paths from the repo root
+      # (the apps/android working-directory default does not apply to `uses`).
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -116,6 +118,9 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # A release always attaches to its own tag. Manual runs and workflow-file
+      # pushes attach to the latest release. Normal app pushes never trigger
+      # this workflow, so released assets are not overwritten by unreleased code.
       - name: Attach APK to GitHub release
         if: github.event_name == 'release' || steps.release.outputs.has_tag == 'true'
         uses: softprops/action-gh-release@v2

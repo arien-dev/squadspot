@@ -173,11 +173,13 @@ Ohne `.env.local` zeigt die Web-App eine Einrichtungsseite. Registrierung, Anmel
 |---|---|---|
 | `android-ci.yml` | Änderungen in `apps/android/**`, manuell | JDK 17, `./gradlew testDebugUnitTest assembleDebug` (20 Tests), Supabase-Werte aus Repository-Variablen, APK als Artifact |
 | `ios-ci.yml` | Änderungen in `apps/ios/**`, manuell | XcodeGen, Supabase-Werte in `SupabaseConfig.swift`, `xcodebuild` ohne Signing auf `macos-latest` |
-| `android-release.yml` | Neues veröffentlichtes Release, manuell | Baut die Release-APK (Unit-Tests + `assembleRelease`) und hängt sie als `SquadSpot.<Tag>.apk` an das Release an |
-| `ios-ipa.yml` | Neues veröffentlichtes Release, Änderungen in `apps/ios/**` auf `main`, manuell | Baut ein unsigniertes IPA (Release-Archiv + `Payload`-ZIP); bei einem Release wird es als `SquadSpot.<Tag>.ipa` angehängt |
+| `android-release.yml` | Neues veröffentlichtes Release, manuell, Änderungen an der Workflow-Datei auf `main` | Baut die Release-APK (Unit-Tests + `assembleRelease`) und hängt sie als `SquadSpot.<Tag>.apk` an das Release an (bei manuellem Lauf an das letzte Release) |
+| `ios-ipa.yml` | Neues veröffentlichtes Release, Änderungen in `apps/ios/**` auf `main`, manuell | Baut ein unsigniertes IPA (Release-Archiv + `Payload`-ZIP); bei einem Release bzw. manuellen Lauf wird es als `SquadSpot.<Tag>.ipa` an das Release angehängt, bei normalen Pushes nur als Artifact `squadspot-ios-ipa-unsigned` |
 | `web-ci.yml` | Änderungen in `apps/web/**`, manuell | Node 22, 16 Unit-Tests, TypeScript-Check, Vite-Produktions-Build als Artifact (kein Deploy; Hosting übernimmt Cloudflare Pages) |
 | `supabase-ci.yml` | Änderungen in `shared/supabase/**` | Node 22, PGlite-SQL-Tests (93 Fälle) |
 | `keepalive.yml` | täglich 04:23 UTC, manuell | Leichter Lese-Request auf `profiles`, damit das Free-Projekt aktiv bleibt |
+
+Ein Release-Workflow läuft immer vom Commit des Tags. Neue Tags müssen deshalb auf einem Commit mit der aktuellen Workflow-Datei liegen, damit die APK/IPA angehängt wird.
 
 Die CI nutzt ausschließlich Repository-Variablen; ohne `SUPABASE_URL`/`SUPABASE_ANON_KEY` bauen Android, iOS und Web mit Platzhaltern. Cloudflare Pages liest die Repository-Variablen nicht und braucht `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` und `NODE_VERSION=22` im Pages-Projekt. Der `service_role`-Key wird nirgends benötigt.
 
