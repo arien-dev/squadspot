@@ -1,140 +1,134 @@
-import { useI18n } from '../lib/i18n';
+import type { Lang } from '../lib/i18n';
+import { usePreferences } from '../lib/preferences';
 import { BrandMark } from './BrandMark';
-import { TopControls } from './TopControls';
+import { PrefsTopBar } from './PreferencesControls';
+
+const TEXT: Record<
+  Lang,
+  {
+    eyebrow: string;
+    title1: string;
+    title2: string;
+    lead: string;
+    aria: string;
+    dashboard: string;
+    step1: string;
+    step2a: string;
+    step2b: string;
+    step2c: string;
+    devStep1: string;
+    devStep2: string;
+    prodStep1: string;
+    prodStep2: string;
+    note: string;
+  }
+> = {
+  de: {
+    eyebrow: 'WEB-APP · EINRICHTUNG',
+    title1: 'Noch nicht mit',
+    title2: 'Supabase verbunden.',
+    lead: 'Die Web-App braucht zwei Werte aus deinem kostenlosen Supabase-Projekt. Keine Kreditkarte nötig.',
+    aria: 'Einrichtung',
+    dashboard: 'Supabase Dashboard',
+    step1: 'Öffne das Supabase Dashboard und wähle dein Projekt (oder lege ein kostenloses Projekt an).',
+    step2a: 'Gehe zu Project Settings → API Keys und kopiere den Publishable key (beginnt mit sb_publishable_…). Die Project URL steht unter Project Settings → Data API (in älteren Dashboards heißen beide Bereiche zusammen API).',
+    step2b: 'Lege apps/web/.env.local an (Vorlage: .env.example) und trage beide Werte ein:',
+    step2c: 'Starte die App neu (npm run dev) oder baue sie (npm run build).',
+    devStep1: 'Lege apps/web/.env.local an (Vorlage: .env.example) und trage beide Werte ein:',
+    devStep2: 'Starte die App neu (npm run dev) oder baue sie (npm run build).',
+    prodStep1: 'Öffne in Cloudflare das Pages-Projekt und gehe zu Settings → Variables and Secrets (beim Anlegen „Environment variables“). Trage für Production ein:',
+    prodStep2: 'Öffne Deployments und tippe beim neuesten Production-Deployment auf ⋯ → Retry deployment. Vite liest die Werte erst beim Build; Speichern allein reicht nicht.',
+    note: 'Die vollständige Anleitung steht in docs/SUPABASE_SETUP.md.',
+  },
+  en: {
+    eyebrow: 'WEB APP · SETUP',
+    title1: 'Not connected',
+    title2: 'to Supabase yet.',
+    lead: 'The web app needs two values from your free Supabase project. No credit card required.',
+    aria: 'Setup',
+    dashboard: 'Supabase dashboard',
+    step1: 'Open the Supabase dashboard and pick your project (or create a free project).',
+    step2a: 'Go to Project Settings → API Keys and copy the Publishable key (starts with sb_publishable_…). The Project URL is under Project Settings → Data API (older dashboards call both areas API).',
+    step2b: 'Create apps/web/.env.local (template: .env.example) and enter both values:',
+    step2c: 'Restart the app (npm run dev) or build it (npm run build).',
+    devStep1: 'Create apps/web/.env.local (template: .env.example) and enter both values:',
+    devStep2: 'Restart the app (npm run dev) or build it (npm run build).',
+    prodStep1: 'Open the Pages project in Cloudflare and go to Settings → Variables and Secrets (called “Environment variables” when creating it). Add for Production:',
+    prodStep2: 'Open Deployments and tap ⋯ → Retry deployment on the newest production deployment. Vite reads the values only at build time; saving alone is not enough.',
+    note: 'The full guide is in docs/SUPABASE_SETUP.md.',
+  },
+};
 
 /** Setup screen shown when the Supabase build-time env vars are missing (local dev or Cloudflare Pages). */
 export function ConfigMissing() {
+  const { lang } = usePreferences();
+  const text = TEXT[lang];
   const isDev = import.meta.env.DEV;
-  const { lang } = useI18n();
-  const en = lang === 'en';
 
   return (
     <main className="config-page">
       <div className="config-inner">
-        <div className="auth-top">
+        <div className="auth-topbar">
           <BrandMark />
-          <TopControls />
+          <PrefsTopBar />
         </div>
         <header className="config-header">
-          <div className="eyebrow">{en ? 'WEB APP · SETUP' : 'WEB-APP · EINRICHTUNG'}</div>
+          <div className="eyebrow">{text.eyebrow}</div>
           <h1 className="display">
-            {en ? (
-              <>
-                Not connected to
-                <br />
-                Supabase yet.
-              </>
-            ) : (
-              <>
-                Noch nicht mit
-                <br />
-                Supabase verbunden.
-              </>
-            )}
+            {text.title1}
+            <br />
+            {text.title2}
           </h1>
-          <p className="lead">
-            {en
-              ? 'The web app needs two values from your free Supabase project. No credit card required.'
-              : 'Die Web-App braucht zwei Werte aus deinem kostenlosen Supabase-Projekt. Keine Kreditkarte nötig.'}
-          </p>
+          <p className="lead">{text.lead}</p>
         </header>
 
-        <section className="glass config-card" aria-label={en ? 'Setup' : 'Einrichtung'}>
+        <section className="glass config-card" aria-label={text.aria}>
           <ol className="config-steps">
             <li>
-              {en ? 'Open the ' : 'Öffne das '}
-              <a href="https://supabase.com/dashboard" target="_blank" rel="noreferrer">
-                Supabase Dashboard
-              </a>
-              {en
-                ? ' and choose your project (or create a free project).'
-                : ' und wähle dein Projekt (oder lege ein kostenloses Projekt an).'}
-            </li>
-            <li>
-              {en ? (
+              {lang === 'de' ? (
                 <>
-                  Go to <strong>Project Settings → API Keys</strong> and copy the{' '}
-                  <strong>Publishable key</strong> (starts with <code>sb_publishable_…</code>). The{' '}
-                  <strong>Project URL</strong> is under <strong>Project Settings → Data API</strong>{' '}
-                  (older dashboards call both areas <strong>API</strong>).
+                  Öffne das{' '}
+                  <a href="https://supabase.com/dashboard" target="_blank" rel="noreferrer">
+                    {text.dashboard}
+                  </a>{' '}
+                  und wähle dein Projekt (oder lege ein kostenloses Projekt an).
                 </>
               ) : (
                 <>
-                  Gehe zu <strong>Project Settings → API Keys</strong> und kopiere den{' '}
-                  <strong>Publishable key</strong> (beginnt mit <code>sb_publishable_…</code>). Die{' '}
-                  <strong>Project URL</strong> steht unter <strong>Project Settings → Data API</strong>{' '}
-                  (in älteren Dashboards heißen beide Bereiche zusammen <strong>API</strong>).
+                  Open the{' '}
+                  <a href="https://supabase.com/dashboard" target="_blank" rel="noreferrer">
+                    {text.dashboard}
+                  </a>{' '}
+                  and pick your project (or create a free project).
                 </>
               )}
+            </li>
+            <li>
+              <strong>Project Settings → API Keys</strong> · <strong>Publishable key</strong> ·{' '}
+              <strong>Project Settings → Data API</strong> · <strong>Project URL</strong>
+              <span className="config-inline-note">{text.step2a}</span>
             </li>
             {isDev ? (
               <>
                 <li>
-                  {en ? (
-                    <>
-                      Create <code>apps/web/.env.local</code> (template: <code>.env.example</code>)
-                      and enter both values:
-                    </>
-                  ) : (
-                    <>
-                      Lege <code>apps/web/.env.local</code> an (Vorlage: <code>.env.example</code>)
-                      und trage beide Werte ein:
-                    </>
-                  )}
+                  {text.devStep1}
                   <pre className="code-block">{`VITE_SUPABASE_URL=https://dein-projekt.supabase.co\nVITE_SUPABASE_ANON_KEY=dein_publishable_key`}</pre>
                 </li>
-                <li>
-                  {en ? (
-                    <>
-                      Restart the app (<code>npm run dev</code>) or build it (
-                      <code>npm run build</code>).
-                    </>
-                  ) : (
-                    <>
-                      Starte die App neu (<code>npm run dev</code>) oder baue sie (
-                      <code>npm run build</code>).
-                    </>
-                  )}
-                </li>
+                <li>{text.devStep2}</li>
               </>
             ) : (
               <>
                 <li>
-                  {en ? (
-                    <>
-                      Open the Pages project in Cloudflare and go to{' '}
-                      <strong>Settings → Variables and Secrets</strong>. Add for Production:
-                    </>
-                  ) : (
-                    <>
-                      Öffne in Cloudflare das Pages-Projekt und gehe zu{' '}
-                      <strong>Settings → Variables and Secrets</strong> (beim Anlegen „Environment
-                      variables“). Trage für Production ein:
-                    </>
-                  )}
+                  {text.prodStep1}
                   <pre className="code-block">{`VITE_SUPABASE_URL=https://dein-projekt.supabase.co\nVITE_SUPABASE_ANON_KEY=dein_publishable_key\nNODE_VERSION=22`}</pre>
                 </li>
-                <li>
-                  {en ? (
-                    <>
-                      Open <strong>Deployments</strong> and tap{' '}
-                      <strong>⋯ → Retry deployment</strong> on the newest production deployment. Vite
-                      reads the values at build time; saving alone is not enough.
-                    </>
-                  ) : (
-                    <>
-                      Öffne <strong>Deployments</strong> und tippe beim neuesten
-                      Production-Deployment auf <strong>⋯ → Retry deployment</strong>. Vite liest
-                      die Werte erst beim Build; Speichern allein reicht nicht.
-                    </>
-                  )}
-                </li>
+                <li>{text.prodStep2}</li>
               </>
             )}
           </ol>
           <p className="config-note">
-            {en ? 'The full guide is in ' : 'Die vollständige Anleitung steht in '}
-            <code>docs/SUPABASE_SETUP.md</code>.
+            {text.note.replace('docs/SUPABASE_SETUP.md', '')}
+            <code>docs/SUPABASE_SETUP.md</code>
           </p>
         </section>
       </div>

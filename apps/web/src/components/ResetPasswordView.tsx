@@ -1,16 +1,14 @@
 import { useState, type FormEvent } from 'react';
 import { signOutUser, updatePassword } from '../lib/auth';
 import { errorMessage } from '../lib/errors';
-import { useI18n } from '../lib/i18n';
-import { useRouter } from '../lib/router';
+import { usePreferences } from '../lib/preferences';
 import { BrandMark } from './BrandMark';
 import { ErrorBanner, Spinner } from './Feedback';
-import { FooterLinks, TopControls } from './TopControls';
+import { PrefsTopBar } from './PreferencesControls';
 
 /** Shown when the page was opened from a Supabase password reset e-mail. */
 export function ResetPasswordView({ onDone }: { onDone: () => void }) {
-  const { lang, t } = useI18n();
-  const { navigate } = useRouter();
+  const { lang, t } = usePreferences();
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
   const [loading, setLoading] = useState(false);
@@ -20,11 +18,11 @@ export function ResetPasswordView({ onDone }: { onDone: () => void }) {
     event.preventDefault();
     if (loading) return;
     if (password.length < 8) {
-      setError(t('auth.errPasswordLength'));
+      setError(t('reset.errShort'));
       return;
     }
     if (password !== repeat) {
-      setError(t('auth.errPasswordMismatch'));
+      setError(t('reset.errMismatch'));
       return;
     }
     setLoading(true);
@@ -54,22 +52,22 @@ export function ResetPasswordView({ onDone }: { onDone: () => void }) {
   return (
     <main className="auth-page">
       <div className="auth-inner">
-        <div className="auth-top">
+        <div className="auth-topbar">
           <BrandMark />
-          <TopControls />
+          <PrefsTopBar />
         </div>
         <header className="auth-header">
           <h1 className="display">
-            {t('auth.resetTitle1')}
+            {t('reset.title1')}
             <br />
-            {t('auth.resetTitle2')}
+            {t('reset.title2')}
           </h1>
-          <p className="lead">{t('auth.resetLead')}</p>
+          <p className="lead">{t('reset.lead')}</p>
         </header>
 
         <form className="glass auth-card" onSubmit={handleSubmit} noValidate>
           <label className="field">
-            <span className="field-label">{t('auth.newPasswordLabel')}</span>
+            <span className="field-label">{t('reset.newPassword')}</span>
             <input
               type="password"
               name="new-password"
@@ -85,7 +83,7 @@ export function ResetPasswordView({ onDone }: { onDone: () => void }) {
           </label>
 
           <label className="field">
-            <span className="field-label">{t('auth.repeatPasswordLabel')}</span>
+            <span className="field-label">{t('reset.repeat')}</span>
             <input
               type="password"
               name="repeat-password"
@@ -105,22 +103,21 @@ export function ResetPasswordView({ onDone }: { onDone: () => void }) {
           <button type="submit" className="btn btn-primary btn-block" disabled={loading}>
             {loading ? (
               <>
-                <Spinner /> {t('auth.waiting')}
+                <Spinner /> {t('common.working')}
               </>
             ) : (
-              t('auth.savePassword')
+              t('reset.save')
             )}
           </button>
 
           <div className="auth-forgot">
             <button type="button" className="text-btn" onClick={handleCancel} disabled={loading}>
-              {t('auth.cancel')}
+              {t('reset.cancel')}
             </button>
           </div>
         </form>
 
-        <p className="auth-note">{t('auth.resetNote')}</p>
-        <FooterLinks onNavigate={navigate} />
+        <p className="auth-note">{t('reset.note')}</p>
       </div>
     </main>
   );

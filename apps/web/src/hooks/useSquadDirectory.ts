@@ -8,7 +8,6 @@ import {
   type UserProfile,
 } from '../lib/domain';
 import { errorMessage } from '../lib/errors';
-import { translate, type Lang } from '../lib/i18n';
 import { supabase } from '../lib/supabase';
 
 export interface SquadDirectoryState {
@@ -19,6 +18,7 @@ export interface SquadDirectoryState {
   memberUsers: Record<string, UserProfile | undefined>;
   memberLocations: Record<string, LocationFix | null | undefined>;
   now: number;
+  /** Triggers an immediate reload (for example after sharing or renaming). */
   refresh: () => void;
 }
 
@@ -41,11 +41,7 @@ function rowsOf(value: unknown): Row[] {
  * Realtime reports a change. Mirrors SquadDirectory (iOS) and
  * SquadRepository (Android).
  */
-export function useSquadDirectory(uid: string, lang: Lang = 'de'): SquadDirectoryState {
-  const langRef = useRef<Lang>(lang);
-  langRef.current = lang;
-  const [reloadNonce, setReloadNonce] = useState(0);
-  const refresh = useCallback(() => setReloadNonce((value) => value + 1), []);
+export function useSquadDirectory(uid: string): SquadDirectoryState {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +51,7 @@ export function useSquadDirectory(uid: string, lang: Lang = 'de'): SquadDirector
   const [memberLocations, setMemberLocations] = useState<
     Record<string, LocationFix | null | undefined>
   >({});
+  const reloadRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), TICK_MS);
@@ -82,6 +79,7 @@ export function useSquadDirectory(uid: string, lang: Lang = 'de'): SquadDirector
         void load();
       }, delay);
     };
+    reloadRef.current = () => scheduleReload(0);
 
     async function load(): Promise<void> {
       if (cancelled) return;
@@ -110,7 +108,7 @@ export function useSquadDirectory(uid: string, lang: Lang = 'de'): SquadDirector
           } else {
             setProfileLoaded(true);
             setProfile(null);
-            setError(translate(langRef.current, 'err.profileLoad'));
+            setError('Dein Profil konnte nicht geladen werden. Bitte melde dich neu an.');
           }
           return;
         }
@@ -178,7 +176,7 @@ export function useSquadDirectory(uid: string, lang: Lang = 'de'): SquadDirector
       } catch (cause) {
         if (!cancelled) {
           setProfileLoaded(true);
-          setError(errorMessage(cause, langRef.current));
+          setError(errorMessage(cause));
         }
       } finally {
         reloadInFlight = false;
@@ -212,11 +210,14 @@ export function useSquadDirectory(uid: string, lang: Lang = 'de'): SquadDirector
 
     return () => {
       cancelled = true;
+      reloadRef.current = () => {};
       if (reloadTimer !== null) window.clearTimeout(reloadTimer);
       window.clearInterval(fallback);
       void supabase.removeChannel(channel);
     };
-  }, [uid, reloadNonce]);
+  }, [uid]);
+
+  const refresh = useCallback(() => reloadRef.current(), []);
 
   const squads = useMemo(() => {
     return Object.values(squadsById).sort((left, right) =>

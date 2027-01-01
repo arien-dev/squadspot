@@ -109,8 +109,12 @@ create table if not exists public.locations (
   sharing_mode text not null check (sharing_mode in ('live', 'paused', 'timed')),
   updated_at timestamptz not null default now(),
   expires_at timestamptz not null default now() + interval '24 hours',
-  squad_ids text[] not null default '{}' check (cardinality(squad_ids) <= 30)
+  squad_ids text[] not null default '{}' check (cardinality(squad_ids) <= 30),
+  source text not null default 'app' check (source in ('app', 'web'))
 );
+
+-- Existing databases: add the source column without losing data.
+alter table public.locations add column if not exists source text not null default 'app';
 
 create index if not exists locations_expires_at_idx on public.locations (expires_at);
 
@@ -131,6 +135,10 @@ declare
   v_email text := coalesce(new.email, '');
 begin
   v_name := btrim(coalesce(new.raw_user_meta_data ->> 'display_name', ''));
+  -- Google OAuth supplies full_name / name instead of display_name.
+  if v_name = '' then
+    v_name := btrim(coalesce(new.raw_user_meta_data ->> 'full_name', new.raw_user_meta_data ->> 'name', ''));
+  end if;
   if v_name = '' then
     v_name := btrim(split_part(v_email, '@', 1));
   end if;
@@ -604,13 +612,13 @@ begin
 
   insert into public.locations (
     uid, lat, lng, accuracy_meters, speed_mps, heading, battery_level,
-    is_charging, precision, sharing_mode, updated_at, expires_at, squad_ids
+    is_charging, precision, sharing_mode, updated_at, expires_at, squad_ids, source
   )
   values (
     v_uid, v_lat, v_lng, coalesce(p_accuracy_meters, 0), p_speed_mps, p_heading,
     coalesce(p_battery_level, 0), coalesce(p_is_charging, false),
     v_profile.sharing_precision, v_profile.sharing_mode, now(),
-    now() + interval '24 hours', v_profile.active_squad_ids
+    now() + interval '24 hours', v_profile.active_squad_ids, 'app'
   )
   on conflict (uid) do update set
     lat = excluded.lat,
@@ -624,10 +632,54 @@ begin
     sharing_mode = excluded.sharing_mode,
     updated_at = excluded.updated_at,
     expires_at = excluded.expires_at,
-    squad_ids = excluded.squad_ids
+    squad_ids = excluded.squad_ids,
+    source = 'app'
   returning * into v_loc;
 
   return next v_loc;
+  return;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- RPC: publish_web_location
+--
+-- One-time share from the browser for users without the app. Runs the same
+-- checks as publish_location, marks the row as source = 'web' and shortens
+-- the expiry to one hour. The row is not updated afterwards.
+-- ---------------------------------------------------------------------------
+
+create or replace function public.publish_web_location(
+  p_lat double precision,
+  p_lng double precision,
+  p_accuracy_meters double precision default 0
+)
+returns setof public.locations
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_row public.locations;
+begin
+  if v_uid is null then
+    raise exception 'Du bist nicht angemeldet.' using errcode = 'P0001';
+  end if;
+
+  for v_row in
+    select * from public.publish_location(
+      p_lat, p_lng, coalesce(p_accuracy_meters, 0), null, null, 0, false
+    )
+  loop
+    update public.locations
+      set source = 'web',
+          updated_at = now(),
+          expires_at = now() + interval '1 hour'
+      where uid = v_uid
+      returning * into v_row;
+    return next v_row;
+  end loop;
   return;
 end;
 $$;
@@ -718,6 +770,11 @@ grant execute on function public.publish_location(
 
 revoke all on function public.delete_my_account() from public, anon;
 grant execute on function public.delete_my_account() to authenticated;
+
+revoke all on function public.publish_web_location(double precision, double precision, double precision)
+  from public, anon;
+grant execute on function public.publish_web_location(double precision, double precision, double precision)
+  to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- Realtime

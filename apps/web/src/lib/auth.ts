@@ -16,12 +16,12 @@ export async function signInWithEmail(email: string, password: string): Promise<
   if (error) throw error;
 }
 
-/** Starts the Google OAuth flow through Supabase and returns to this page. */
+/** Starts Google OAuth through Supabase. The browser leaves the page on success. */
 export async function signInWithGoogle(): Promise<void> {
   const { error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
     options: {
-      redirectTo: `${window.location.origin}${window.location.pathname}`,
+      redirectTo: passwordResetRedirectUrl(),
       queryParams: { prompt: 'select_account' },
     },
   });
@@ -35,10 +35,10 @@ export async function registerWithEmail(
 ): Promise<void> {
   const name = displayName.trim();
   if (name.length < 2 || name.length > 60) {
-    throw new UserFacingError('err.nameLength');
+    throw new UserFacingError('Der Anzeigename muss zwischen 2 und 60 Zeichen lang sein.');
   }
   if (password.length < 8) {
-    throw new UserFacingError('err.passwordLength');
+    throw new UserFacingError('Das Passwort braucht mindestens 8 Zeichen.');
   }
 
   // The database trigger creates the profile row from options.data.display_name.
@@ -52,10 +52,12 @@ export async function registerWithEmail(
   // Supabase returns an obfuscated user without identities when the address
   // is already registered.
   if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-    throw new UserFacingError('err.emailUsed');
+    throw new UserFacingError('Diese E-Mail-Adresse wird bereits verwendet.');
   }
   if (!data.session) {
-    throw new UserFacingError('err.confirmEmail');
+    throw new UserFacingError(
+      'Konto erstellt. Bestätige die E-Mail-Adresse oder deaktiviere die E-Mail-Bestätigung in Supabase.',
+    );
   }
 }
 
@@ -73,33 +75,56 @@ export async function requestPasswordReset(email: string): Promise<void> {
 
 export async function updatePassword(password: string): Promise<void> {
   if (password.length < 8) {
-    throw new UserFacingError('err.passwordLength');
+    throw new UserFacingError('Das Passwort braucht mindestens 8 Zeichen.');
   }
   const { error } = await supabase.auth.updateUser({ password });
   if (error) throw error;
 }
 
-export async function updateDisplayName(uid: string, displayName: string): Promise<void> {
-  const name = displayName.trim();
+/** Updates the display name in the own profile row (initials are derived by a trigger). */
+export async function updateDisplayName(uid: string, rawName: string): Promise<void> {
+  const name = rawName.trim();
   if (name.length < 2 || name.length > 60) {
-    throw new UserFacingError('err.nameLength');
+    throw new UserFacingError('Der Anzeigename muss zwischen 2 und 60 Zeichen lang sein.');
   }
   const { error } = await supabase.from('profiles').update({ display_name: name }).eq('id', uid);
   if (error) throw error;
 }
 
-export async function deleteOwnAccount(): Promise<void> {
+/**
+ * Deletes the account. Email accounts must re-authenticate with the password
+ * first (the client-side check the SQL contract asks for); OAuth-only accounts
+ * pass null and confirm in the UI.
+ */
+export async function deleteAccount(email: string | null, password: string | null): Promise<void> {
+  if (password !== null) {
+    if (!email) throw new UserFacingError('Das Passwort ist falsch.');
+    const { error: reauthError } = await supabase.auth.signInWithPassword({
+      email: normalizeEmail(email),
+      password,
+    });
+    if (reauthError) throw new UserFacingError('Das Passwort ist falsch.');
+  }
   const { error } = await supabase.rpc('delete_my_account');
   if (error) throw error;
-  // The auth user is gone; clear the local session as a best effort.
   try {
-    await supabase.auth.signOut({ scope: 'local' });
+    await supabase.auth.signOut();
   } catch {
-    // Ignore: the session is invalid after deletion anyway.
+    // The account is gone; a failed local sign-out must not hide that.
   }
 }
 
 export async function signOutUser(): Promise<void> {
   const { error } = await supabase.auth.signOut();
   if (error) throw error;
+}
+
+/** True when the user can sign in with email + password (not only OAuth). */
+export function hasEmailLogin(user: User): boolean {
+  if (Array.isArray(user.identities) && user.identities.length > 0) {
+    return user.identities.some((identity) => identity.provider === 'email');
+  }
+  const providers = user.app_metadata?.providers;
+  if (Array.isArray(providers)) return providers.includes('email');
+  return true;
 }

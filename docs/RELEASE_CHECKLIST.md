@@ -14,7 +14,7 @@ Diese Checkliste führt von einem frischen Supabase-Projekt zu einer veröffentl
 - [ ] **Authentication → URL Configuration:** Site URL = Cloudflare-Adresse (`https://<projektname>.pages.dev/`), Redirect URLs = `https://<projektname>.pages.dev/**` und ggf. `http://localhost:3000/**`. Nach einer eigenen Domain ebenfalls anpassen.
 - [ ] Cloudflare-Variablen geändert bzw. ergänzt → **Deployments → ⋯ → Retry deployment** (Vite bettet die Supabase-Werte beim Build ein).
 - [ ] **Actions → Supabase Keep-Alive → Run workflow** → `HTTP 200`; täglicher Ping verhindert das Pausieren nach 7 Tagen Inaktivität.
-- [ ] SQL-Tests lokal/CI grün: `cd shared/supabase/tests && npm ci && npm test` (84 Fälle).
+- [ ] SQL-Tests lokal/CI grün: `cd shared/supabase/tests && npm ci && npm test` (93 Fälle).
 - [ ] **[manuell]** Backups: Im Free-Tarif nicht enthalten. Vor einem öffentlichen Start entscheiden, ob ein kostenpflichtiger Tarif mit Backups nötig ist; andernfalls Export über **Database → Backups** (nur bei bezahlten Tarifen) bzw. regelmäßiger `pg_dump` einplanen.
 - [ ] Keine echten Zugangsdaten im Repository oder in der Web-App; der Publishable-/anon-Key ist öffentlich, der `service_role`-Key bzw. `sb_secret_...` bleibt geheim.
 
@@ -95,7 +95,7 @@ Diese Checkliste führt von einem frischen Supabase-Projekt zu einer veröffentl
 
 ### Sicherheit (Datenbank & RLS)
 
-- [ ] SQL-Tests (`cd shared/supabase/tests && npm test`) grün: 84 Fälle; CI-Workflow `supabase-ci.yml` grün.
+- [ ] SQL-Tests (`cd shared/supabase/tests && npm test`) grün: 93 Fälle; CI-Workflow `supabase-ci.yml` grün.
 - [ ] Web-Unit-Tests (`cd apps/web && npm test`) grün: 16 Fälle; `npm run build` ohne Fehler; `dist` enthält keine Secrets.
 - [ ] Mit zwei echten Konten ohne gemeinsamen Squad prüfen: fremdes Profil nicht lesbar, Squad-Tabelle liefert keine Zeilen, fremde Standorte nicht lesbar (z. B. per Browser-Konsole mit dem Publishable-/anon-Key und dem JWT eines Kontos).
 - [ ] Mit zwei Konten in einem gemeinsamen Squad prüfen: direkter `profiles`-Select liefert nur die eigene Zeile; `get_squad_members` liefert keine E-Mail und keine `active_squad_ids`; ein Mitglied kann dem anderen nicht in dessen andere Squads folgen, ohne den Code zu kennen.
@@ -110,8 +110,11 @@ Diese Checkliste führt von einem frischen Supabase-Projekt zu einer veröffentl
 - [ ] Registrierung (Anzeigename, E-Mail, Passwort ≥ 8 Zeichen), Anmeldung, Passwort-Reset („Neues Passwort“-Formular) und Abmeldung; deutsche Fehlermeldungen bei falschen Zugangsdaten, bereits verwendeter E-Mail und fehlenden Regeln.
 - [ ] Squad erstellen → Invite-Code kopieren; in der App mit zweitem Konto beitreten → Web zeigt das Mitglied mit Live-Pin, Distanz, Akku und Status; Squad-Umschalter bei mehreren Squads.
 - [ ] Pausiert das Mitglied in der App, verschwindet der Pin und der Status zeigt „Pausiert“; nach Fortsetzen erscheint der Pin wieder.
-- [ ] Die Web-App fragt nie nach dem Standort und schreibt keine Standort-Zeilen; Hinweis „Standort teilen nur in der App“ ist sichtbar.
-- [ ] Heller/dunkler Modus (Systemeinstellung), Desktop und schmales Fenster/Smartphone (Karte oben, Panel darunter), Tastaturbedienung der Formulare und Mitgliederzeilen.
+- [ ] Browser fragt erst nach Klick auf „Standort einmalig teilen“ nach dem Standort; danach erscheint „Einmalig im Browser geteilt von …“ in der Mitgliederliste und der Standort ist 1 Stunde sichtbar (danach ausgeblendet).
+- [ ] Einstellungen: Anzeigename ändern, Konto löschen (E-Mail-Konto mit Passwort, Google-Konto mit Bestätigung), „Made with <3 by arien-dev“ sichtbar; Squad umbenennen und verlassen funktioniert.
+- [ ] Sprachumschalter DE/EN übersetzt die ganze Oberfläche (inkl. `/impressum`, `/datenschutz`); Design-Umschalter System/Hell/Dunkel ändert die Seite sofort und bleibt nach Reload erhalten; `/impressum` und `/datenschutz` laden auch direkt (Deep Link).
+- [ ] „Mit Google fortfahren“ leitet zu Google und legt bei Erfolg ein Konto mit Anzeigename (Google-Name) an.
+- [ ] Heller/dunkler Modus, Desktop und schmales Fenster/Smartphone (Karte oben, Panel darunter), Tastaturbedienung der Formulare und Mitgliederzeilen.
 - [ ] Seite neu laden: Sitzung bleibt erhalten; abgelaufene/ungültige Konfiguration zeigt eine verständliche Meldung.
 - [ ] Cloudflare-Pages-Deploy unter `https://<projektname>.pages.dev/` (HTTPS, absolute Assets) und Kartenkacheln von OpenStreetMap inklusive Attribution sichtbar; fehlende Supabase-Variablen zeigen die Einrichtungsseite, nach Ergänzen und „Retry deployment“ die Anmeldeseite.
 

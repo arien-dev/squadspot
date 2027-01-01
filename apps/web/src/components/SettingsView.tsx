@@ -1,62 +1,55 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import {
-  deleteOwnAccount,
-  signOutUser,
-  updateDisplayName,
-  updatePassword,
-} from '../lib/auth';
+import { deleteAccount, updateDisplayName } from '../lib/auth';
 import { errorMessage } from '../lib/errors';
-import { useI18n } from '../lib/i18n';
-import { useRouter } from '../lib/router';
+import type { Lang } from '../lib/i18n';
+import { usePreferences } from '../lib/preferences';
+import { LEGAL_PATHS, navigate } from '../lib/router';
+import { BrandMark } from './BrandMark';
 import { ErrorBanner, InfoBanner, Spinner } from './Feedback';
-import { LanguagePicker, ThemePicker } from './TopControls';
+import { ThemeSwitcher } from './PreferencesControls';
 
 interface SettingsViewProps {
   uid: string;
   email: string | null;
+  hasEmailLogin: boolean;
   displayName: string;
-  onNameUpdated: () => void;
   onBack: () => void;
 }
+
+const LANG_OPTIONS: { value: Lang; label: string }[] = [
+  { value: 'de', label: 'Deutsch' },
+  { value: 'en', label: 'English' },
+];
 
 export function SettingsView({
   uid,
   email,
+  hasEmailLogin,
   displayName,
-  onNameUpdated,
   onBack,
 }: SettingsViewProps) {
-  const { lang, t } = useI18n();
-  const { navigate } = useRouter();
-
+  const { lang, setLang, t } = usePreferences();
   const [name, setName] = useState(displayName);
+  const [nameDirty, setNameDirty] = useState(false);
   const [savingName, setSavingName] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
   const [nameInfo, setNameInfo] = useState<string | null>(null);
 
   const [password, setPassword] = useState('');
-  const [repeat, setRepeat] = useState('');
-  const [savingPassword, setSavingPassword] = useState(false);
-  const [passwordError, setPasswordError] = useState<string | null>(null);
-  const [passwordInfo, setPasswordInfo] = useState<string | null>(null);
-
-  const [confirmText, setConfirmText] = useState('');
+  const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [signingOut, setSigningOut] = useState(false);
 
   useEffect(() => {
-    setName(displayName);
-  }, [displayName]);
-
-  const expectedConfirm = lang === 'en' ? 'DELETE' : 'LÖSCHEN';
+    if (!nameDirty && displayName) setName(displayName);
+  }, [displayName, nameDirty]);
 
   async function handleSaveName(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (savingName) return;
     const trimmed = name.trim();
     if (trimmed.length < 2 || trimmed.length > 60) {
-      setNameError(t('settings.errName'));
+      setNameError(t('settings.nameErr'));
       setNameInfo(null);
       return;
     }
@@ -66,8 +59,8 @@ export function SettingsView({
     try {
       await updateDisplayName(uid, trimmed);
       setName(trimmed);
+      setNameDirty(false);
       setNameInfo(t('settings.nameSaved'));
-      onNameUpdated();
     } catch (cause) {
       setNameError(errorMessage(cause, lang));
     } finally {
@@ -75,87 +68,62 @@ export function SettingsView({
     }
   }
 
-  async function handleChangePassword(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (savingPassword) return;
-    if (password.length < 8) {
-      setPasswordError(t('settings.errPasswordLength'));
-      setPasswordInfo(null);
+  function startDelete() {
+    if (deleting) return;
+    setDeleteError(null);
+    if (hasEmailLogin && password.length === 0) {
+      setDeleteError(t('settings.deleteNeedPassword'));
       return;
     }
-    if (password !== repeat) {
-      setPasswordError(t('settings.errPasswordMismatch'));
-      setPasswordInfo(null);
-      return;
-    }
-    setSavingPassword(true);
-    setPasswordError(null);
-    setPasswordInfo(null);
-    try {
-      await updatePassword(password);
-      setPassword('');
-      setRepeat('');
-      setPasswordInfo(t('settings.passwordSaved'));
-    } catch (cause) {
-      setPasswordError(errorMessage(cause, lang));
-    } finally {
-      setSavingPassword(false);
-    }
+    setConfirming(true);
   }
 
   async function handleDelete() {
     if (deleting) return;
-    if (confirmText.trim().toUpperCase() !== expectedConfirm) {
-      setDeleteError(t('settings.errDeleteConfirm'));
-      return;
-    }
     setDeleting(true);
     setDeleteError(null);
     try {
-      await deleteOwnAccount();
-      // The auth listener switches the app back to the sign-in view.
+      await deleteAccount(email, hasEmailLogin ? password : null);
+      // The auth listener in App switches to the sign-in view.
     } catch (cause) {
       setDeleteError(errorMessage(cause, lang));
       setDeleting(false);
-    }
-  }
-
-  async function handleSignOut() {
-    if (signingOut) return;
-    setSigningOut(true);
-    try {
-      await signOutUser();
-    } catch {
-      setSigningOut(false);
+      setConfirming(false);
     }
   }
 
   return (
     <main className="settings-page">
       <div className="settings-inner">
-        <button type="button" className="text-btn settings-back" onClick={onBack}>
-          ← {t('settings.back')}
-        </button>
+        <div className="settings-topbar">
+          <BrandMark compact />
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onBack}>
+            ← {t('common.backShort')}
+          </button>
+        </div>
 
         <header className="settings-header">
-          <div className="eyebrow">SQUADSPOT</div>
+          <div className="eyebrow">{t('settings.eyebrow')}</div>
           <h1 className="display">{t('settings.title')}</h1>
           <p className="lead">{t('settings.subtitle')}</p>
         </header>
 
-        <section className="glass settings-card" aria-label={t('settings.profileTitle')}>
-          <div className="eyebrow">{t('settings.profileTitle')}</div>
+        <section className="glass settings-card" aria-labelledby="settings-profile">
+          <div className="eyebrow" id="settings-profile">
+            {t('settings.profileEyebrow')}
+          </div>
           <form className="settings-form" onSubmit={handleSaveName} noValidate>
             <label className="field">
-              <span className="field-label">{t('settings.nameLabel')}</span>
+              <span className="field-label">{t('settings.displayName')}</span>
               <input
                 type="text"
                 name="displayName"
                 autoComplete="name"
-                placeholder={t('settings.namePlaceholder')}
+                placeholder={t('settings.displayNamePlaceholder')}
                 value={name}
                 onChange={(event) => {
                   setName(event.target.value.slice(0, 60));
+                  setNameDirty(true);
                   setNameError(null);
                   setNameInfo(null);
                 }}
@@ -163,163 +131,132 @@ export function SettingsView({
                 disabled={savingName}
               />
             </label>
+            {email && <p className="hint">{email}</p>}
             {nameError && <ErrorBanner message={nameError} />}
             {nameInfo && <InfoBanner message={nameInfo} />}
-            <button type="submit" className="btn btn-primary btn-block" disabled={savingName}>
+            <button type="submit" className="btn btn-primary" disabled={savingName}>
               {savingName ? (
                 <>
-                  <Spinner /> {t('settings.saving')}
+                  <Spinner /> {t('common.working')}
                 </>
               ) : (
-                t('settings.save')
+                t('settings.saveName')
               )}
             </button>
           </form>
-          <div className="settings-row">
-            <span className="field-label">{t('settings.emailLabel')}</span>
-            <span className="settings-value">{email || '–'}</span>
+        </section>
+
+        <section className="glass settings-card" aria-labelledby="settings-appearance">
+          <div className="eyebrow" id="settings-appearance">
+            {t('settings.appearanceEyebrow')}
+          </div>
+          <div className="pref-row">
+            <span className="pref-label">{t('settings.themeLabel')}</span>
+            <ThemeSwitcher />
+          </div>
+          <div className="pref-row">
+            <span className="pref-label">{t('settings.languageLabel')}</span>
+            <div className="pill-group prefs-pills" role="group" aria-label={t('common.language')}>
+              {LANG_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  className={`pill${lang === option.value ? ' is-active' : ''}`}
+                  aria-pressed={lang === option.value}
+                  onClick={() => setLang(option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
           </div>
         </section>
 
-        <section className="glass settings-card" aria-label={t('settings.passwordTitle')}>
-          <div className="eyebrow">{t('settings.passwordTitle')}</div>
-          <p className="hint">{t('settings.passwordHint')}</p>
-          <form className="settings-form" onSubmit={handleChangePassword} noValidate>
+        <section className="glass settings-card" aria-labelledby="settings-legal">
+          <div className="eyebrow" id="settings-legal">
+            {t('settings.legalEyebrow')}
+          </div>
+          <div className="settings-links">
+            <button
+              type="button"
+              className="link-row"
+              onClick={() => navigate(LEGAL_PATHS.privacy)}
+            >
+              <span>{t('settings.privacy')}</span>
+              <span aria-hidden="true">→</span>
+            </button>
+            <button
+              type="button"
+              className="link-row"
+              onClick={() => navigate(LEGAL_PATHS.imprint)}
+            >
+              <span>{t('settings.imprint')}</span>
+              <span aria-hidden="true">→</span>
+            </button>
+          </div>
+          <p className="made-with">{t('common.madeWith')}</p>
+        </section>
+
+        <section className="glass settings-card danger-card" aria-labelledby="settings-danger">
+          <div className="eyebrow" id="settings-danger">
+            {t('settings.dangerEyebrow')}
+          </div>
+          <h2 className="card-title">{t('settings.deleteTitle')}</h2>
+          <p className="hint">{hasEmailLogin ? t('settings.deleteBody') : t('settings.deleteOAuthNote')}</p>
+
+          {hasEmailLogin && !confirming && (
             <label className="field">
-              <span className="field-label">{t('settings.newPassword')}</span>
+              <span className="field-label">{t('settings.deletePassword')}</span>
               <input
                 type="password"
-                name="new-password"
-                autoComplete="new-password"
-                placeholder="••••••••"
+                name="delete-password"
+                autoComplete="current-password"
+                placeholder={t('settings.deletePasswordPlaceholder')}
                 value={password}
                 onChange={(event) => {
                   setPassword(event.target.value);
-                  setPasswordError(null);
-                  setPasswordInfo(null);
+                  setDeleteError(null);
                 }}
-                disabled={savingPassword}
+                disabled={deleting}
               />
             </label>
-            <label className="field">
-              <span className="field-label">{t('settings.repeatPassword')}</span>
-              <input
-                type="password"
-                name="repeat-password"
-                autoComplete="new-password"
-                placeholder="••••••••"
-                value={repeat}
-                onChange={(event) => {
-                  setRepeat(event.target.value);
-                  setPasswordError(null);
-                  setPasswordInfo(null);
-                }}
-                disabled={savingPassword}
-              />
-            </label>
-            {passwordError && <ErrorBanner message={passwordError} />}
-            {passwordInfo && <InfoBanner message={passwordInfo} />}
-            <button type="submit" className="btn btn-secondary btn-block" disabled={savingPassword}>
-              {savingPassword ? (
-                <>
-                  <Spinner /> {t('settings.saving')}
-                </>
-              ) : (
-                t('settings.passwordSave')
-              )}
-            </button>
-          </form>
-        </section>
+          )}
 
-        <section className="glass settings-card" aria-label={t('settings.languageTitle')}>
-          <div className="eyebrow">{t('settings.languageTitle')}</div>
-          <p className="hint">{t('settings.languageHint')}</p>
-          <LanguagePicker />
-          <div className="eyebrow settings-subhead">{t('settings.themeTitle')}</div>
-          <p className="hint">{t('settings.themeHint')}</p>
-          <ThemePicker />
-        </section>
-
-        <section className="glass settings-card" aria-label={t('settings.legalTitle')}>
-          <div className="eyebrow">{t('settings.legalTitle')}</div>
-          <p className="hint">{t('settings.legalHint')}</p>
-          <div className="settings-links">
-            <a
-              href="/impressum"
-              onClick={(event) => {
-                event.preventDefault();
-                navigate('/impressum');
-              }}
-            >
-              {t('footer.imprint')}
-            </a>
-            <a
-              href="/datenschutz"
-              onClick={(event) => {
-                event.preventDefault();
-                navigate('/datenschutz');
-              }}
-            >
-              {t('footer.privacy')}
-            </a>
-          </div>
-          <div className="settings-divider" />
-          <div className="eyebrow">{t('settings.aboutTitle')}</div>
-          <p className="settings-made">{t('settings.made')}</p>
-        </section>
-
-        <section className="glass settings-card" aria-label={t('settings.accountTitle')}>
-          <div className="eyebrow">{t('settings.accountTitle')}</div>
-          <button
-            type="button"
-            className="btn btn-secondary btn-block"
-            onClick={handleSignOut}
-            disabled={signingOut}
-          >
-            {signingOut ? (
-              <>
-                <Spinner /> {t('dash.signingOut')}
-              </>
-            ) : (
-              t('settings.signOut')
-            )}
-          </button>
-
-          <div className="settings-divider" />
-
-          <div className="eyebrow danger-title">{t('settings.dangerTitle')}</div>
-          <p className="hint">{t('settings.dangerHint')}</p>
           {deleteError && <ErrorBanner message={deleteError} />}
-          <label className="field">
-            <span className="field-label">{t('settings.deleteConfirmLabel')}</span>
-            <input
-              type="text"
-              name="delete-confirm"
-              placeholder={expectedConfirm}
-              value={confirmText}
-              onChange={(event) => {
-                setConfirmText(event.target.value);
-                setDeleteError(null);
-              }}
-              autoComplete="off"
-              disabled={deleting}
-            />
-          </label>
-          <p className="hint">{t('settings.deleteConfirmHint')}</p>
-          <button
-            type="button"
-            className="btn btn-danger btn-block"
-            onClick={handleDelete}
-            disabled={deleting}
-          >
-            {deleting ? (
-              <>
-                <Spinner /> {t('settings.deleting')}
-              </>
-            ) : (
-              t('settings.deleteFinal')
-            )}
-          </button>
+
+          {!confirming ? (
+            <button type="button" className="btn btn-danger" onClick={startDelete} disabled={deleting}>
+              {t('settings.deleteButton')}
+            </button>
+          ) : (
+            <div className="confirm-box" role="alertdialog" aria-label={t('settings.deleteConfirm')}>
+              <p className="confirm-text">{t('settings.deleteConfirm')}</p>
+              <div className="confirm-actions">
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={handleDelete}
+                  disabled={deleting}
+                >
+                  {deleting ? (
+                    <>
+                      <Spinner /> {t('settings.deleting')}
+                    </>
+                  ) : (
+                    t('settings.deleteYes')
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setConfirming(false)}
+                  disabled={deleting}
+                >
+                  {t('common.cancel')}
+                </button>
+              </div>
+            </div>
+          )}
         </section>
       </div>
     </main>

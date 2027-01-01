@@ -9,10 +9,7 @@
 import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 
-const migrations = ['0001_init.sql', '0002_google_and_browser_share.sql'].map((name) =>
-  readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'),
-);
-const migration = migrations.join('\n');
+const migration = readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8');
 
 let passed = 0;
 const failures = [];
@@ -187,12 +184,12 @@ const grants = await one(`
     has_function_privilege('authenticated', 'public.leave_squad_internal(uuid,text)', 'EXECUTE') as auth_internal_leave,
     has_function_privilege('authenticated', 'public.get_squad_members()', 'EXECUTE') as auth_members,
     has_function_privilege('anon', 'public.get_squad_members()', 'EXECUTE') as anon_members,
-    has_function_privilege('anon', 'public.share_location_once(double precision,double precision,double precision)', 'EXECUTE') as anon_share_once,
-    has_function_privilege('authenticated', 'public.share_location_once(double precision,double precision,double precision)', 'EXECUTE') as auth_share_once
+    has_function_privilege('anon', 'public.publish_web_location(double precision,double precision,double precision)', 'EXECUTE') as anon_web_location,
+    has_function_privilege('authenticated', 'public.publish_web_location(double precision,double precision,double precision)', 'EXECUTE') as auth_web_location
 `);
 equal('grants: no direct profile/squad/location writes', [grants.profile_insert, grants.squad_insert, grants.squad_update, grants.squad_delete, grants.location_insert, grants.location_update], [false, false, false, false, false, false]);
 equal('grants: protected profile columns', [grants.profile_email_update, grants.profile_squads_update, grants.profile_mode_update], [false, false, true]);
-equal('grants: RPC execute only for signed-in users', [grants.anon_create, grants.anon_publish, grants.auth_create, grants.auth_internal_leave, grants.auth_members, grants.anon_members, grants.anon_share_once, grants.auth_share_once], [false, false, true, false, true, false, false, true]);
+equal('grants: RPC execute only for signed-in users', [grants.anon_create, grants.anon_publish, grants.auth_create, grants.auth_internal_leave, grants.auth_members, grants.anon_members, grants.anon_web_location, grants.auth_web_location], [false, false, true, false, true, false, false, true]);
 
 // ---------------------------------------------------------------------------
 // 3. RLS on profiles before any squad exists
@@ -277,14 +274,16 @@ await asUser(U.anna, () => q(`update public.profiles set sharing_precision = 'pr
 const preciseLocation = await asUser(U.anna, () => one(`select * from public.publish_location(52.52003, 13.40495, 12.5, null, null, 80, false)`));
 equal('publish_location: precise keeps decimals', [preciseLocation.lat, preciseLocation.lng, preciseLocation.precision], [52.52003, 13.40495, 'precise']);
 equal('publish_location: upsert keeps one row', (await one('select count(*)::int as c from public.locations')).c, 1);
-equal('publish_location: regular update clears shared_once', preciseLocation.shared_once, false);
+equal('publish_location: app source by default', preciseLocation.source, 'app');
 
-// One-time browser share: publishes a single fix and flags it.
-const onceLocation = await asUser(U.anna, () => one(`select * from public.share_location_once(52.51, 13.41, 5)`));
-equal('share_location_once: sets shared_once', [onceLocation.uid, onceLocation.shared_once, onceLocation.lat], [U.anna, true, 52.51]);
-equal('share_location_once: visible to squad member', (await asUser(U.ben, () => one('select shared_once from public.locations where uid = $1', [U.anna]))).shared_once, true);
-const afterOnce = await asUser(U.anna, () => one(`select * from public.publish_location(52.52003, 13.40495, 12.5, null, null, 80, false)`));
-equal('publish_location: resets shared_once after browser share', afterOnce.shared_once, false);
+// One-time browser share: publishes a single fix marked source = 'web'.
+const webLocation = await asUser(U.anna, () => one(`select * from public.publish_web_location(52.51, 13.41, 5)`));
+equal('publish_web_location: marks source web', [webLocation.uid, webLocation.source, webLocation.lat], [U.anna, 'web', 52.51]);
+const webHours = (new Date(webLocation.expires_at).getTime() - Date.now()) / 3_600_000;
+check('publish_web_location: expires in about 1 hour', webHours > 0.5 && webHours <= 1.1, String(webHours));
+equal('publish_web_location: visible to squad member', (await asUser(U.ben, () => one('select source from public.locations where uid = $1', [U.anna]))).source, 'web');
+const afterWeb = await asUser(U.anna, () => one(`select * from public.publish_location(52.52003, 13.40495, 12.5, null, null, 80, false)`));
+equal('publish_location: resets source to app after browser share', afterWeb.source, 'app');
 
 await expectError('publish_location: invalid latitude rejected', () => asUser(U.anna, () => q(`select * from public.publish_location(999, 13, 10, null, null, 50, false)`)), 'Ungültige Standortdaten');
 await expectError('direct location insert denied', () => asUser(U.anna, () => q(`insert into public.locations (uid, lat, lng, precision, sharing_mode) values ($1, 1, 1, 'precise', 'live')`, [U.anna])), 'permission denied');
@@ -298,7 +297,8 @@ equal('locations: hidden while paused', (await asUser(U.ben, () => q('select uid
 const pausedPublish = await asUser(U.anna, () => q(`select * from public.publish_location(52.5, 13.4, 10, null, null, 50, false)`));
 equal('publish_location: paused returns no row', pausedPublish.length, 0);
 equal('publish_location: paused removes the own row', (await one('select count(*)::int as c from public.locations where uid = $1', [U.anna])).c, 0);
-await expectError('share_location_once: paused rejected', () => asUser(U.anna, () => q(`select * from public.share_location_once(52.5, 13.4, 10)`)), 'Teilen ist pausiert');
+const pausedWeb = await asUser(U.anna, () => q(`select * from public.publish_web_location(52.5, 13.4, 10)`));
+equal('publish_web_location: paused returns no row', pausedWeb.length, 0);
 
 await asUser(U.anna, () => q(`update public.profiles set sharing_mode = 'timed', sharing_paused_until = now() - interval '1 minute' where id = $1`, [U.anna]));
 const liveAgain = await asUser(U.anna, () => one(`select * from public.publish_location(52.5, 13.4, 10, null, null, 50, false)`));

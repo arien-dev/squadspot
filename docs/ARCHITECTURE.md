@@ -17,12 +17,12 @@ SquadSpot ist ein Monorepo mit zwei nativen Clients, einer Web-App und einem gem
 │ Supabase Free (Postgres + Auth + Realtime)                                            │
 │ profiles · squads · locations                                                         │
 │ RPCs: create_squad · join_squad · leave_squad · rename_squad · publish_location ·     │
-│       share_location_once · delete_my_account · get_squad_members                      │
+│       publish_web_location · delete_my_account · get_squad_members                    │
 │ Trigger: auth.users → profiles; RLS-Helfer: shares_squad, can_see_location            │
 └───────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Die **Web-App** (`apps/web`) nutzt dasselbe Backend über `@supabase/supabase-js`, wird kostenlos über Cloudflare Pages ausgeliefert und schreibt nur Squads (per RPC). Sie liest Profile, Squads und Standorte und schreibt niemals Standorte.
+Die **Web-App** (`apps/web`) nutzt dasselbe Backend über `@supabase/supabase-js`, wird kostenlos über Cloudflare Pages ausgeliefert und schreibt Squads (per RPC), den Anzeigenamen und – nur auf Knopfdruck – einen einmaligen Browser-Standort über `publish_web_location` (1 Stunde gültig, `source = 'web'`). Sie ist auf Deutsch und Englisch verfügbar, hat einen echten Hell/Dunkel/Sytem-Umschalter, Einstellungen (Name ändern, Konto löschen) sowie die Seiten `/impressum` und `/datenschutz`.
 
 ## Entscheidungen mit Tragweite
 
@@ -50,8 +50,8 @@ Konsistenz erzwingen die RPCs (alle Schreibzugriffe auf Mitgliedschaften laufen 
 | `leave_squad(p_squad_id)` | verlässt Squad; Owner-Übergabe an das alphabetisch erste verbleibende Mitglied; letztes Mitglied löscht den Squad; löscht den eigenen Standort, wenn kein Squad übrig ist |
 | `rename_squad(p_squad_id, p_name)` | benennt um (nur Mitglieder) |
 | `get_squad_members()` | liefert eigenes Profil und Profile aller Squad-Mitglieder mit öffentlichen Feldern (`id`, `display_name`, `initials`, `sharing_mode`, `sharing_precision`, `sharing_paused_until`, `created_at`, `updated_at`); niemals `email` oder `active_squad_ids` |
-| `publish_location(...)` | rundet bei „Grob“ auf zwei Nachkommastellen, prüft Wertebereiche, setzt `updated_at`/`expires_at` (24 h) und `squad_ids` serverseitig; gibt `[]` zurück und löscht die eigene Zeile, wenn pausiert, Timer läuft oder kein Squad existiert |
-| `share_location_once(p_lat, p_lng, p_accuracy_meters)` | einmaliger Standort aus dem Browser; setzt `shared_once = true`, prüft Pause/keinen Squad und Wertebereiche; Fehler: `Teilen ist pausiert. Setze das Teilen zuerst in der App fort.`, `Du bist noch in keinem Squad.` |
+| `publish_location(...)` | rundet bei „Grob“ auf zwei Nachkommastellen, prüft Wertebereiche, setzt `updated_at`/`expires_at` (24 h), `squad_ids` und `source = 'app'` serverseitig; gibt `[]` zurück und löscht die eigene Zeile, wenn pausiert, Timer läuft oder kein Squad existiert |
+| `publish_web_location(p_lat, p_lng, p_accuracy_meters)` | einmaliger Standort aus dem Browser für Nutzer ohne App; nutzt dieselben Prüfungen wie `publish_location`, markiert die Zeile als `source = 'web'` und kürzt die Sichtbarkeit auf 1 Stunde; gibt `[]` zurück, wenn pausiert wird oder kein Squad existiert |
 | `delete_my_account()` | verlässt alle Squads, löscht Standort, Profil und `auth.users`-Zeile; die Apps verifizieren vorher das Passwort per erneutem Login, die Web-App bestätigt per Eingabe von `LÖSCHEN`/`DELETE` (auch für Google-Konten) |
 
 Alle RPCs sind `SECURITY DEFINER` mit festem `search_path`, laufen als Funktionsbesitzer und sind nur für `authenticated` ausführbar. Sie sperren das Profil per Advisory-Lock und den Squad per `FOR UPDATE`, damit parallele Beitritte weder das 50er-Limit noch die 30er-Grenze überschreiten.
@@ -94,7 +94,7 @@ Alle drei Clients abonnieren `postgres_changes` auf `profiles`, `squads` und `lo
 
    Nach 5 Minuten ohne Bewegung fällt der Client in den Stillstandsmodus zurück.
 4. **Aufbereitung:** Beide Clients runden bei `sharingPrecision == "coarse"` bereits lokal auf zwei Nachkommastellen (der Server rundet zusätzlich). `accuracyMeters`, `speedMps`, `heading`, `batteryLevel`, `isCharging` werden mitgeführt.
-5. **Schreiben:** `rpc("publish_location", ...)` upsertet `locations/{uid}`. Der Server setzt `precision`, `sharing_mode`, `squad_ids`, `updated_at = now()` und `expires_at = now() + 24h` und setzt `shared_once = false`. Ein Realtime-Ereignis (plus Reload) aktualisiert die Karte der anderen Mitglieder. Die Web-App nutzt stattdessen `rpc("share_location_once", ...)` für einen einzelnen Browser-Standort; dieser setzt `shared_once = true`, und die UI zeigt „Einmalig im Browser geteilt von …“.
+5. **Schreiben:** `rpc("publish_location", ...)` upsertet `locations/{uid}`. Der Server setzt `precision`, `sharing_mode`, `squad_ids`, `source = 'app'`, `updated_at = now()` und `expires_at = now() + 24h`. Ein Realtime-Ereignis (plus Reload) aktualisiert die Karte der anderen Mitglieder. Die Web-App nutzt stattdessen `rpc("publish_web_location", ...)` für einen einzelnen Browser-Standort; dieser setzt `source = 'web'` und `expires_at = now() + 1h`, und die UI zeigt „Einmalig im Browser geteilt von …“.
 
 ### Standort lesen und darstellen
 
@@ -145,11 +145,14 @@ Die Distanz wird nur zwischen zwei sichtbaren Pins berechnet (Haversine bzw. `CL
 ### Web
 
 - **Stack:** React 19, Vite, TypeScript (strict), `@supabase/supabase-js`, Leaflet 1.9 mit OpenStreetMap-Kacheln. Einstieg: `apps/web/src/main.tsx`, Konfiguration aus `VITE_SUPABASE_URL` und `VITE_SUPABASE_ANON_KEY`.
-- **Auth:** `lib/auth.ts` kapselt Registrierung (`signUp` mit `display_name`), Anmeldung, Passwort-Reset, Passwortänderung und Abmeldung. `hooks/useAuthUser.ts` beobachtet die Sitzung; `hooks/usePasswordRecovery.ts` erkennt den Reset-Link (und abgelaufene/ungültige Links mit `error`/`error_code`), `App.tsx` zeigt dann `ResetPasswordView` bzw. den Hinweis auf der Anmeldeseite.
+- **Auth:** `lib/auth.ts` kapselt Registrierung (`signUp` mit `display_name`), Anmeldung, **Google OAuth** (`signInWithOAuth`), Passwort-Reset, Passwortänderung, Anzeigename ändern (`profiles.display_name`), Konto löschen (Passwort-Bestätigung bzw. bei reinen Google-Konten nur UI-Bestätigung, dann `delete_my_account`) und Abmeldung. `hooks/useAuthUser.ts` beobachtet die Sitzung; `hooks/usePasswordRecovery.ts` erkennt den Reset-Link (und abgelaufene/ungültige Links mit `error`/`error_code`), `App.tsx` zeigt dann `ResetPasswordView` bzw. den Hinweis auf der Anmeldeseite.
 - **Daten:** `hooks/useSquadDirectory.ts` lädt eigenes Profil → Squads → Mitgliederprofile (`get_squad_members()`) → Standorte, abonniert Realtime-Ereignisse (entprellt 300 ms) und lädt alle 60 Sekunden nach (mit kurzen Wiederholungen, falls das Profil direkt nach der Registrierung noch fehlt). Statusauflösung und Distanz in `lib/domain.ts` sind identisch zu den Apps. Keine Standort-Schreibzugriffe.
-- **Schreiben:** `lib/squads.ts` ruft nur `create_squad` und `join_squad` auf. Es gibt keine Konto-Löschung, kein Verlassen und kein Umbenennen im Web.
+- **Schreiben:** `lib/squads.ts` ruft `create_squad`, `join_squad`, `rename_squad` und `leave_squad` auf. `lib/auth.ts` ändert den Anzeigenamen und löscht Konten (`delete_my_account`). `lib/location.ts` teilt den Browser-Standort einmalig über `publish_web_location` (`navigator.geolocation.getCurrentPosition`, kein laufendes Tracking).
 - **Karte:** `components/MapPanel.tsx` erstellt die Leaflet-Karte einmal, pflegt Marker als `divIcon` mit Initialen, Status-Punkt und Puls-Ring bei Update < 2 Min., passt den Ausschnitt pro Squad einmalig an und zentriert auf ein ausgewähltes Mitglied. Kacheln werden per CSS-Filter monochrom (hell) bzw. invertiert (dunkel) dargestellt.
-- **UI:** `AuthView` (Anmelden/Registrieren/Passwort-Reset), `ResetPasswordView` (Neues Passwort), `Dashboard` (Kopfzeile, Seitenpanel mit Squad-Auswahl, Invite-Code-Kopieren, Mitgliederliste, Formulare) und `ConfigMissing` (Einrichtungsseite, wenn URL/Key fehlen). Standort-Teilen ist in der UI deutlich als App-Funktion markiert; der Browser fragt nie nach dem Standort.
+- **UI:** `AuthView` (Anmelden/Registrieren/Google/Passwort-Reset), `ResetPasswordView` (Neues Passwort), `Dashboard` (Kopfzeile mit Design-Schnellumschalter und Einstellungen, Seitenpanel mit Squad-Auswahl, Umbenennen, Verlassen, Invite-Code-Kopieren, Mitgliederliste, Einmal-Teilen-Karte, Formulare), `SettingsView` (Anzeigename, Design, Sprache, Rechtstexte, „Made with <3 by arien-dev“, Konto löschen), `LegalView` (`/impressum`, `/datenschutz`), `ConfigMissing` (Einrichtungsseite, wenn URL/Key fehlen).
+- **Sprache & Design:** `lib/i18n.ts` hält die Wörterbücher DE/EN, `lib/preferences.tsx` verwaltet Sprache und Design (`localStorage`, `data-theme="system" | "light" | "dark"` auf `<html>`, CSS-Tokens entsprechend). Die Sprache folgt initial `navigator.language`.
+- **Routing:** `lib/router.ts` ist ein kleiner Pathname-Router (`popstate`); `apps/web/public/_redirects` liefert auf Cloudflare Pages alle Pfade an `index.html` aus.
+- **Einmaliger Browser-Standort:** Teilt jemand ohne App seinen Standort, zeigt die Mitgliederliste „Einmalig im Browser geteilt von …“ und die Karte kennzeichnet den Pin gestrichelt; die Zeile läuft nach 1 Stunde ab und wird nicht aktualisiert. Die App ersetzt sie beim nächsten Upload (`source = 'app'`).
 - **Hosting:** Cloudflare Pages (Free) über die Git-Integration: Jeder Push auf `main` baut `apps/web` mit `npm run build` (Root `apps/web`, Ausgabe `dist`, `NODE_VERSION=22`) und liefert die statischen Dateien unter `https://<projektname>.pages.dev` oder einer eigenen Domain aus; absolute Asset-Pfade (`base: '/'`). `VITE_SUPABASE_URL` und `VITE_SUPABASE_ANON_KEY` sind im Pages-Projekt hinterlegt (Vite bettet sie beim Build ein; nach Änderung „Retry deployment“). `.github/workflows/web-ci.yml` prüft nur Tests und Build.
 
 ## Widget-Snapshot
@@ -174,7 +177,7 @@ Payloads enthalten keine Koordinaten und verlassen das Gerät nicht. Android zei
 
 ## Betrieb, Grenzen und Sicherheit
 
-- **SQL-Tests:** `shared/supabase/tests/run-tests.mjs` führt beide Migrationen in PGlite aus und prüft 92 Fälle (Trigger inklusive Google-Namen, Grants, RLS, RPCs inklusive `get_squad_members` und `share_location_once`, Limits, Owner-Übergabe, Kontolöschung, Idempotenz).
+- **SQL-Tests:** `shared/supabase/tests/run-tests.mjs` führt die Migration in PGlite aus und prüft die Trigger, Grants, RLS, RPCs inklusive `get_squad_members` und `publish_web_location`, Limits, Owner-Übergabe, Kontolöschung und Idempotenz.
 - **Schreiblast:** Ein bewegter Client ruft `publish_location` etwa alle 10–15 Sekunden auf. Das ist ein einzelnes Upsert pro Nutzer; die RLS-Abfragen betreffen nur die eigene Squad-Blase.
 - **Aufräumen:** `expires_at` blendet Standorte nach 24 Stunden sofort aus (RLS). Ein optionaler pg_cron-Job (in der Migration eingerichtet, falls pg_cron verfügbar ist) löscht abgelaufene Zeilen danach.
 - **Free-Tarif:** Supabase pausiert Projekte nach 7 Tagen ohne Datenbankanfrage. `.github/workflows/keepalive.yml` sendet täglich einen leichten `profiles`-Select mit dem Publishable/anon key im `apikey`-Header (RLS liefert 0 Zeilen, HTTP 200). Ein pausiertes Projekt lässt sich im Dashboard kostenlos wiederherstellen. Free-Projekte haben keine Backups. Die Web-App liefert Cloudflare Pages im Free-Tarif ohne Kreditkarte aus (500 Builds pro Monat, unbegrenzte Bandbreite für statische Dateien); GitHub bleibt Repository und CI.

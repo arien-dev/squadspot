@@ -1,22 +1,22 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
-  filterInviteCodeInput,
   formatBattery,
   formatDistance,
   formatRelativeTime,
+  filterInviteCodeInput,
   isValidInviteCode,
   statusLabel,
   type MemberSnapshot,
   type Squad,
 } from '../lib/domain';
 import { errorMessage } from '../lib/errors';
-import { useI18n, type MessageKey } from '../lib/i18n';
-import { requestBrowserLocation, shareLocationOnce } from '../lib/location';
+import { BrowserLocationError, shareLocationOnceFromBrowser } from '../lib/location';
+import { usePreferences } from '../lib/preferences';
 import { createSquad, joinSquad, leaveSquad, renameSquad } from '../lib/squads';
 import { ErrorBanner, InfoBanner, Spinner } from './Feedback';
 
 interface SquadPanelProps {
-  uid: string;
+  ownUid: string;
   squads: Squad[];
   activeSquad: Squad | null;
   members: MemberSnapshot[];
@@ -26,8 +26,6 @@ interface SquadPanelProps {
   onSquadSelected: (squadId: string) => void;
   onRefresh: () => void;
 }
-
-type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
 
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -54,25 +52,8 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-function memberSubtitle(
-  member: MemberSnapshot,
-  now: number,
-  lang: 'de' | 'en',
-  t: Translate,
-): string {
-  if (member.status === 'paused') return t('members.paused');
-  if (member.location?.sharedOnce) {
-    return t('members.sharedOnceBy', { name: member.user.displayName });
-  }
-  if (member.status === 'stale') {
-    return member.location
-      ? formatRelativeTime(member.location.updatedAt, now, lang)
-      : t('members.noLocation');
-  }
-  return formatRelativeTime(member.location?.updatedAt ?? null, now, lang);
-}
-
 export function SquadPanel({
+  ownUid,
   squads,
   activeSquad,
   members,
@@ -82,29 +63,20 @@ export function SquadPanel({
   onSquadSelected,
   onRefresh,
 }: SquadPanelProps) {
-  const { lang, t } = useI18n();
+  const { lang, t } = usePreferences();
   const [copied, setCopied] = useState(false);
-  const [renaming, setRenaming] = useState(false);
-  const [renameValue, setRenameValue] = useState('');
-  const [renameBusy, setRenameBusy] = useState(false);
-  const [confirmLeave, setConfirmLeave] = useState(false);
-  const [leaveBusy, setLeaveBusy] = useState(false);
-  const [squadError, setSquadError] = useState<string | null>(null);
-  const [squadInfo, setSquadInfo] = useState<string | null>(null);
-  const [locating, setLocating] = useState(false);
-  const [onceError, setOnceError] = useState<string | null>(null);
-  const [onceInfo, setOnceInfo] = useState<string | null>(null);
+  const [actionMode, setActionMode] = useState<'none' | 'rename' | 'leave'>('none');
+  const [renameName, setRenameName] = useState('');
+  const [pending, setPending] = useState<'rename' | 'leave' | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionInfo, setActionInfo] = useState<string | null>(null);
   const activeSquadId = activeSquad?.squadId ?? null;
 
   useEffect(() => {
     setCopied(false);
-    setRenaming(false);
-    setRenameValue(activeSquad?.name ?? '');
-    setConfirmLeave(false);
-    setSquadError(null);
-    setSquadInfo(null);
-    // Reset only when the active squad changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    setActionMode('none');
+    setActionError(null);
+    setActionInfo(null);
   }, [activeSquadId]);
 
   async function handleCopy() {
@@ -117,60 +89,61 @@ export function SquadPanel({
 
   async function handleRename(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!activeSquad || renameBusy) return;
-    const trimmed = renameValue.trim();
+    if (!activeSquad || pending) return;
+    const trimmed = renameName.trim();
     if (!trimmed) {
-      setSquadError(t('forms.nameRequired'));
-      setSquadInfo(null);
+      setActionError(t('forms.errName'));
       return;
     }
-    setRenameBusy(true);
-    setSquadError(null);
-    setSquadInfo(null);
+    setPending('rename');
+    setActionError(null);
     try {
       await renameSquad(activeSquad.squadId, trimmed);
-      setRenaming(false);
-      setSquadInfo(t('squad.renamed'));
+      setActionMode('none');
+      setActionInfo(t('squad.renamed'));
       onRefresh();
     } catch (cause) {
-      setSquadError(errorMessage(cause, lang));
+      setActionError(errorMessage(cause, lang));
     } finally {
-      setRenameBusy(false);
+      setPending(null);
     }
   }
 
   async function handleLeave() {
-    if (!activeSquad || leaveBusy) return;
-    setLeaveBusy(true);
-    setSquadError(null);
-    setSquadInfo(null);
+    if (!activeSquad || pending) return;
+    setPending('leave');
+    setActionError(null);
     try {
       await leaveSquad(activeSquad.squadId);
-      setConfirmLeave(false);
-      setSquadInfo(t('squad.leaveDone'));
+      setActionMode('none');
+      setActionInfo(t('squad.left'));
       onRefresh();
     } catch (cause) {
-      setSquadError(errorMessage(cause, lang));
+      setActionError(errorMessage(cause, lang));
     } finally {
-      setLeaveBusy(false);
+      setPending(null);
     }
   }
 
-  async function handleShareOnce() {
-    if (!activeSquad || locating) return;
-    setLocating(true);
-    setOnceError(null);
-    setOnceInfo(null);
-    try {
-      const position = await requestBrowserLocation();
-      await shareLocationOnce(position);
-      setOnceInfo(t('once.success'));
-      onRefresh();
-    } catch (cause) {
-      setOnceError(errorMessage(cause, lang));
-    } finally {
-      setLocating(false);
+  function subtitleOf(member: MemberSnapshot): string {
+    if (member.status === 'paused') return t('members.paused');
+    if (
+      member.location &&
+      member.location.source === 'web' &&
+      member.location.expiresAt > now
+    ) {
+      return `${t('share.browserBy', { name: member.user.displayName })} · ${formatRelativeTime(
+        member.location.updatedAt,
+        now,
+        lang,
+      )}`;
     }
+    if (member.status === 'stale') {
+      return member.location
+        ? formatRelativeTime(member.location.updatedAt, now, lang)
+        : t('members.noLocation');
+    }
+    return formatRelativeTime(member.location?.updatedAt ?? null, now, lang);
   }
 
   const liveCount = members.filter((member) => member.status === 'live').length;
@@ -180,21 +153,23 @@ export function SquadPanel({
       <aside className="glass app-note">
         <span className="app-note-dot" aria-hidden="true" />
         <p>
-          <strong>{t('squad.noteTitle')}</strong> {t('squad.noteBody')}
+          <strong>{t('note.headline')}</strong> {t('note.body')}
         </p>
       </aside>
 
+      <ShareOnceCard onShared={onRefresh} />
+
       {squads.length === 0 ? (
-        <section className="glass empty-card" aria-label={t('squad.noSquadEyebrow')}>
-          <div className="eyebrow">{t('squad.noSquadEyebrow')}</div>
-          <h2 className="card-title">{t('squad.noSquadTitle')}</h2>
-          <p className="hint">{t('squad.noSquadHint')}</p>
+        <section className="glass empty-card" aria-label={t('empty.eyebrow')}>
+          <div className="eyebrow">{t('empty.eyebrow')}</div>
+          <h2 className="card-title">{t('empty.title')}</h2>
+          <p className="hint">{t('empty.hint')}</p>
         </section>
       ) : (
         <>
-          <section aria-label={t('squad.yourSquads')}>
+          <section aria-label={t('forms.squadsAria')}>
             <div className="section-head">
-              <span className="eyebrow">{t('squad.yourSquads')}</span>
+              <span className="eyebrow">{t('squads.eyebrow')}</span>
               <span className="section-count">{squads.length}</span>
             </div>
             <div className="pill-group squads-pills">
@@ -219,16 +194,20 @@ export function SquadPanel({
                     <h2 className="squad-name">{activeSquad.name || activeSquad.squadId}</h2>
                   </div>
                   <div className="squad-meta">
-                    {members.length}{' '}
-                    {members.length === 1 ? t('squad.member') : t('squad.members')} · {liveCount}{' '}
-                    {t('squad.live')}
+                    {members.length === 1
+                      ? t('squad.memberCount', { count: members.length })
+                      : t('squad.memberCountPlural', { count: members.length })}{' '}
+                    · {t('squad.liveCount', { count: liveCount })}
                   </div>
                 </div>
 
                 <div className="invite-row">
                   <div>
                     <div className="field-label">{t('squad.inviteCode')}</div>
-                    <div className="invite-code" aria-label={`${t('squad.inviteCode')} ${activeSquad.inviteCode}`}>
+                    <div
+                      className="invite-code"
+                      aria-label={t('squad.inviteCodeAria', { code: activeSquad.inviteCode })}
+                    >
                       {activeSquad.inviteCode}
                     </div>
                   </div>
@@ -243,136 +222,118 @@ export function SquadPanel({
                 </div>
                 <p className="hint">{t('squad.hint')}</p>
 
-                {squadError && <ErrorBanner message={squadError} />}
-                {squadInfo && <InfoBanner message={squadInfo} />}
+                {actionError && <ErrorBanner message={actionError} />}
+                {actionInfo && <InfoBanner message={actionInfo} />}
 
-                {renaming ? (
-                  <form className="settings-form" onSubmit={handleRename} noValidate>
-                    <label className="field">
-                      <span className="field-label">{t('forms.nameLabel')}</span>
-                      <input
-                        type="text"
-                        name="renameSquad"
-                        placeholder={t('squad.renamePlaceholder')}
-                        value={renameValue}
-                        onChange={(event) => {
-                          setRenameValue(event.target.value.slice(0, 60));
-                          setSquadError(null);
-                        }}
-                        maxLength={60}
-                        disabled={renameBusy}
-                      />
-                    </label>
-                    <div className="row-actions">
-                      <button
-                        type="submit"
-                        className="btn btn-primary btn-sm"
-                        disabled={renameBusy}
-                      >
-                        {renameBusy ? (
-                          <>
-                            <Spinner /> {t('squad.renameBusy')}
-                          </>
-                        ) : (
-                          t('squad.renameSave')
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => {
-                          setRenaming(false);
-                          setRenameValue(activeSquad.name);
-                          setSquadError(null);
-                        }}
-                        disabled={renameBusy}
-                      >
-                        {t('squad.leaveCancel')}
-                      </button>
-                    </div>
-                  </form>
-                ) : confirmLeave ? (
-                  <div className="row-actions">
+                {actionMode === 'none' && (
+                  <div className="squad-actions">
                     <button
                       type="button"
-                      className="btn btn-danger btn-sm"
-                      onClick={handleLeave}
-                      disabled={leaveBusy}
-                    >
-                      {leaveBusy ? (
-                        <>
-                          <Spinner /> {t('squad.leaveBusy')}
-                        </>
-                      ) : (
-                        t('squad.leaveConfirm')
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => setConfirmLeave(false)}
-                      disabled={leaveBusy}
-                    >
-                      {t('squad.leaveCancel')}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="row-actions">
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
+                      className="text-btn"
                       onClick={() => {
-                        setRenameValue(activeSquad.name);
-                        setRenaming(true);
-                        setConfirmLeave(false);
-                        setSquadError(null);
+                        setRenameName(activeSquad.name);
+                        setActionError(null);
+                        setActionInfo(null);
+                        setActionMode('rename');
                       }}
                     >
                       {t('squad.rename')}
                     </button>
                     <button
                       type="button"
-                      className="btn btn-secondary btn-sm"
+                      className="text-btn"
                       onClick={() => {
-                        setConfirmLeave(true);
-                        setRenaming(false);
-                        setSquadError(null);
+                        setActionError(null);
+                        setActionInfo(null);
+                        setActionMode('leave');
                       }}
                     >
                       {t('squad.leave')}
                     </button>
                   </div>
                 )}
+
+                {actionMode === 'rename' && (
+                  <form className="squad-inline-form" onSubmit={handleRename} noValidate>
+                    <label className="field">
+                      <span className="field-label">{t('squad.renameLabel')}</span>
+                      <input
+                        type="text"
+                        name="renameSquad"
+                        value={renameName}
+                        onChange={(event) => {
+                          setRenameName(event.target.value.slice(0, 60));
+                          setActionError(null);
+                        }}
+                        maxLength={60}
+                        disabled={pending !== null}
+                      />
+                    </label>
+                    <div className="squad-actions">
+                      <button
+                        type="submit"
+                        className="btn btn-primary btn-sm"
+                        disabled={pending !== null}
+                      >
+                        {pending === 'rename' ? (
+                          <>
+                            <Spinner /> {t('common.working')}
+                          </>
+                        ) : (
+                          t('common.save')
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => setActionMode('none')}
+                        disabled={pending !== null}
+                      >
+                        {t('common.cancel')}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {actionMode === 'leave' && (
+                  <div className="confirm-box">
+                    <p className="confirm-text">{t('squad.leaveConfirm')}</p>
+                    {activeSquad.ownerUid === ownUid && (
+                      <p className="hint">{t('squad.ownerNote')}</p>
+                    )}
+                    <div className="squad-actions">
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        onClick={handleLeave}
+                        disabled={pending !== null}
+                      >
+                        {pending === 'leave' ? (
+                          <>
+                            <Spinner /> {t('common.working')}
+                          </>
+                        ) : (
+                          t('squad.leaveYes')
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => setActionMode('none')}
+                        disabled={pending !== null}
+                      >
+                        {t('common.cancel')}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </section>
 
-          <section className="glass squad-card share-once-card" aria-label={t('once.title')}>
-            <div>
-              <div className="eyebrow">{t('once.title')}</div>
-              <p className="hint">{t('once.hint')}</p>
-            </div>
-            {onceError && <ErrorBanner message={onceError} />}
-            {onceInfo && <InfoBanner message={onceInfo} />}
-            <button
-              type="button"
-              className="btn btn-primary btn-block"
-              onClick={handleShareOnce}
-              disabled={locating || !activeSquad}
-            >
-              {locating ? (
-                <>
-                  <Spinner /> {t('once.locating')}
-                </>
-              ) : (
-                t('once.button')
-              )}
-            </button>
-          </section>
-
-          <section className="members-section" aria-label={t('members.title')}>
+          <section className="members-section" aria-label={t('forms.membersAria')}>
             <div className="section-head">
-              <span className="eyebrow">{t('members.title')}</span>
+              <span className="eyebrow">{t('members.eyebrow')}</span>
               <span className="section-count">{members.length}</span>
             </div>
             {members.length === 0 ? (
@@ -401,19 +362,21 @@ export function SquadPanel({
                         <span className="member-main">
                           <span className="member-name">
                             {member.user.displayName}
-                            {member.isSelf ? ` · ${t('members.you')}` : ''}
+                            {member.isSelf ? t('members.you') : ''}
                           </span>
                           <span className="member-sub">
-                            {memberSubtitle(member, now, lang, t)}
+                            {subtitleOf(member)}
                             <span className="sr-only">
                               {' '}
-                              · {t('members.status')}: {statusLabel(member.status, lang)}
+                              · {t('members.status', { status: statusLabel(member.status, lang) })}
                             </span>
                           </span>
                         </span>
                         <span className="member-side">
                           <span className="member-distance">
-                            {member.isSelf ? t('members.self') : formatDistance(member.distanceMeters, lang)}
+                            {member.isSelf
+                              ? t('members.youShort')
+                              : formatDistance(member.distanceMeters, lang)}
                           </span>
                           {member.status !== 'paused' && member.location && (
                             <span className="member-battery">
@@ -440,8 +403,71 @@ export function SquadPanel({
   );
 }
 
+/** Share the browser location once; disabled state is local to this card. */
+function ShareOnceCard({ onShared }: { onShared: () => void }) {
+  const { lang, t } = usePreferences();
+  const [sharing, setSharing] = useState(false);
+  const [info, setInfo] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleShare() {
+    if (sharing) return;
+    setSharing(true);
+    setInfo(null);
+    setError(null);
+    try {
+      const fix = await shareLocationOnceFromBrowser();
+      if (fix) {
+        setInfo(t('share.success'));
+        onShared();
+      } else {
+        setError(t('share.unavailable'));
+      }
+    } catch (cause) {
+      if (cause instanceof BrowserLocationError) {
+        switch (cause.code) {
+          case 'denied':
+            setError(t('share.denied'));
+            break;
+          case 'timeout':
+            setError(t('share.timeout'));
+            break;
+          case 'unsupported':
+            setError(t('share.unsupported'));
+            break;
+          default:
+            setError(t('share.unavailableGeo'));
+        }
+      } else {
+        setError(errorMessage(cause, lang));
+      }
+    } finally {
+      setSharing(false);
+    }
+  }
+
+  return (
+    <section className="glass share-card" aria-label={t('share.eyebrow')}>
+      <div className="eyebrow">{t('share.eyebrow')}</div>
+      <h3 className="card-title">{t('share.title')}</h3>
+      <p className="hint">{t('share.body')}</p>
+      {error && <ErrorBanner message={error} />}
+      {info && <InfoBanner message={info} />}
+      <button type="button" className="btn btn-primary btn-block" onClick={handleShare} disabled={sharing}>
+        {sharing ? (
+          <>
+            <Spinner /> {t('share.working')}
+          </>
+        ) : (
+          t('share.button')
+        )}
+      </button>
+    </section>
+  );
+}
+
 function SquadForms({ onSelected }: { onSelected: (squadId: string) => void }) {
-  const { lang, t } = useI18n();
+  const { lang, t } = usePreferences();
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [pending, setPending] = useState<'create' | 'join' | null>(null);
@@ -453,7 +479,7 @@ function SquadForms({ onSelected }: { onSelected: (squadId: string) => void }) {
     if (pending) return;
     const trimmed = name.trim();
     if (!trimmed) {
-      setError(t('forms.nameRequired'));
+      setError(t('forms.errName'));
       setInfo(null);
       return;
     }
@@ -477,7 +503,7 @@ function SquadForms({ onSelected }: { onSelected: (squadId: string) => void }) {
     if (pending) return;
     const normalized = filterInviteCodeInput(code);
     if (!isValidInviteCode(normalized)) {
-      setError(t('err.inviteCode'));
+      setError(t('forms.errCode'));
       setInfo(null);
       return;
     }
@@ -497,9 +523,9 @@ function SquadForms({ onSelected }: { onSelected: (squadId: string) => void }) {
   }
 
   return (
-    <section className="actions-section" aria-label={t('forms.title')}>
+    <section className="actions-section" aria-label={t('forms.actionsAria')}>
       <div className="section-head">
-        <span className="eyebrow">{t('forms.title')}</span>
+        <span className="eyebrow">{t('forms.eyebrow')}</span>
       </div>
       {error && <ErrorBanner message={error} />}
       {info && <InfoBanner message={info} />}
@@ -528,7 +554,7 @@ function SquadForms({ onSelected }: { onSelected: (squadId: string) => void }) {
               <Spinner /> {t('forms.creating')}
             </>
           ) : (
-            t('forms.create')
+            t('forms.createBtn')
           )}
         </button>
       </form>
@@ -536,7 +562,7 @@ function SquadForms({ onSelected }: { onSelected: (squadId: string) => void }) {
       <form className="glass form-card" onSubmit={handleJoin} noValidate>
         <h3 className="card-title">{t('forms.joinTitle')}</h3>
         <label className="field">
-          <span className="field-label">{t('forms.joinLabel')}</span>
+          <span className="field-label">{t('forms.codeLabel')}</span>
           <input
             className="mono-input"
             type="text"
@@ -560,7 +586,7 @@ function SquadForms({ onSelected }: { onSelected: (squadId: string) => void }) {
               <Spinner /> {t('forms.joining')}
             </>
           ) : (
-            t('forms.join')
+            t('forms.joinBtn')
           )}
         </button>
       </form>

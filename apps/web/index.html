@@ -1,38 +1,29 @@
 <!doctype html>
-<html lang="de">
+<html lang="de" data-theme="system">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="theme-color" content="#F7F7F5" />
+    <meta name="theme-color" content="#F7F7F5" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0A0A0A" media="(prefers-color-scheme: dark)" />
     <meta
       name="description"
       content="SquadSpot Web: Melde dich an, sieh den Live-Standort deines Squads und erstelle oder tritt einem Squad bei."
     />
     <title>SquadSpot — Web</title>
     <script>
-      // Apply the saved language and theme before the first paint to avoid a flash.
+      // Apply the stored theme and language before first paint (no flash).
       (function () {
         try {
-          var lang = localStorage.getItem('squadspot.lang');
-          if (lang !== 'de' && lang !== 'en') {
-            lang = (navigator.language || 'de').toLowerCase().indexOf('de') === 0 ? 'de' : 'en';
+          var theme = localStorage.getItem('squadspot.theme');
+          if (theme === 'light' || theme === 'dark' || theme === 'system') {
+            document.documentElement.dataset.theme = theme;
+            document.documentElement.style.colorScheme =
+              theme === 'system' ? 'light dark' : theme;
           }
-          document.documentElement.lang = lang;
-          var pref = localStorage.getItem('squadspot.theme');
-          var dark =
-            pref === 'dark' ||
-            ((pref === 'system' || !pref) &&
-              window.matchMedia &&
-              window.matchMedia('(prefers-color-scheme: dark)').matches);
-          var resolved = dark ? 'dark' : 'light';
-          document.documentElement.dataset.theme = resolved;
-          document.documentElement.style.colorScheme = resolved;
-          var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', dark ? '#0A0A0A' : '#F7F7F5');
-        } catch (error) {
-          document.documentElement.dataset.theme = 'light';
-        }
+          var lang = localStorage.getItem('squadspot.lang');
+          if (lang === 'de' || lang === 'en') document.documentElement.lang = lang;
+        } catch (e) {}
       })();
     </script>
   </head>

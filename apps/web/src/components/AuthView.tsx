@@ -6,28 +6,29 @@ import {
   signInWithGoogle,
 } from '../lib/auth';
 import { rememberAuthError, takeAuthError } from '../lib/authFeedback';
-import { errorMessage } from '../lib/errors';
-import { useI18n } from '../lib/i18n';
-import { useRouter } from '../lib/router';
+import { errorMessage, localizeMessage } from '../lib/errors';
+import { usePreferences } from '../lib/preferences';
+import { LEGAL_PATHS, navigate } from '../lib/router';
 import { BrandMark } from './BrandMark';
 import { ErrorBanner, InfoBanner, Spinner } from './Feedback';
-import { FooterLinks, TopControls } from './TopControls';
+import { GoogleIcon, PrefsTopBar } from './PreferencesControls';
 
 type AuthMode = 'login' | 'register';
 
 export function AuthView({ initialError }: { initialError?: string | null }) {
-  const { lang, t } = useI18n();
-  const { navigate } = useRouter();
+  const { lang, t } = usePreferences();
   const [mode, setMode] = useState<AuthMode>('login');
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
-  const [error, setError] = useState<string | null>(() => takeAuthError() ?? initialError ?? null);
+  const [error, setError] = useState<string | null>(() => {
+    const stored = takeAuthError();
+    return stored ?? initialError ?? null;
+  });
   const [info, setInfo] = useState<string | null>(null);
   const mountedRef = useRef(false);
-
   const busy = loading || googleLoading;
 
   useEffect(() => {
@@ -51,6 +52,26 @@ export function AuthView({ initialError }: { initialError?: string | null }) {
     rememberAuthError(null);
   }
 
+  async function handleGoogle() {
+    if (busy) return;
+    setGoogleLoading(true);
+    setError(null);
+    setInfo(null);
+    rememberAuthError(null);
+    try {
+      await signInWithGoogle();
+      // On success the browser redirects to Google; keep the loading state.
+      if (mountedRef.current) window.setTimeout(() => setGoogleLoading(false), 4000);
+    } catch (cause) {
+      if (mountedRef.current) {
+        setError(errorMessage(cause, lang));
+        setGoogleLoading(false);
+      } else {
+        rememberAuthError(errorMessage(cause, lang));
+      }
+    }
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
@@ -63,7 +84,7 @@ export function AuthView({ initialError }: { initialError?: string | null }) {
     } else if (mode === 'register' && trimmedName.length < 2) {
       validationError = t('auth.errName');
     } else if (mode === 'register' && password.length < 8) {
-      validationError = t('auth.errPasswordLength');
+      validationError = t('auth.errPasswordNew');
     } else if (mode === 'login' && password.length === 0) {
       validationError = t('auth.errPasswordEmpty');
     }
@@ -95,23 +116,6 @@ export function AuthView({ initialError }: { initialError?: string | null }) {
     }
   }
 
-  async function handleGoogle() {
-    if (busy) return;
-    setGoogleLoading(true);
-    setError(null);
-    setInfo(null);
-    rememberAuthError(null);
-    try {
-      await signInWithGoogle();
-      // The browser redirects to Google; keep the spinner until that happens.
-    } catch (cause) {
-      if (mountedRef.current) {
-        setError(errorMessage(cause, lang));
-        setGoogleLoading(false);
-      }
-    }
-  }
-
   async function handlePasswordReset() {
     if (busy) return;
     const trimmedEmail = email.trim();
@@ -125,9 +129,7 @@ export function AuthView({ initialError }: { initialError?: string | null }) {
     setInfo(null);
     try {
       await requestPasswordReset(trimmedEmail);
-      if (mountedRef.current) {
-        setInfo(t('auth.resetInfo'));
-      }
+      if (mountedRef.current) setInfo(t('auth.infoResetSent'));
     } catch (cause) {
       if (mountedRef.current) setError(errorMessage(cause, lang));
     } finally {
@@ -135,23 +137,25 @@ export function AuthView({ initialError }: { initialError?: string | null }) {
     }
   }
 
+  const shownError = error ? localizeMessage(error, lang) : null;
+
   return (
     <main className="auth-page">
       <div className="auth-inner">
-        <div className="auth-top">
+        <div className="auth-topbar">
           <BrandMark />
-          <TopControls />
+          <PrefsTopBar />
         </div>
         <header className="auth-header">
           <h1 className="display">
-            {t('auth.title1')}
+            {t('auth.heroTitle1')}
             <br />
-            {t('auth.title2')}
+            {t('auth.heroTitle2')}
           </h1>
           <p className="lead">{t('auth.lead')}</p>
         </header>
 
-        <div className="pill-group auth-modes" role="tablist" aria-label={t('auth.tabLogin')}>
+        <div className="pill-group auth-modes" role="tablist" aria-label={t('auth.modeLabel')}>
           <button
             type="button"
             role="tab"
@@ -174,95 +178,7 @@ export function AuthView({ initialError }: { initialError?: string | null }) {
           </button>
         </div>
 
-        <form className="glass auth-card" onSubmit={handleSubmit} noValidate>
-          {mode === 'register' && (
-            <label className="field">
-              <span className="field-label">{t('auth.nameLabel')}</span>
-              <input
-                type="text"
-                name="name"
-                autoComplete="name"
-                placeholder={t('auth.namePlaceholder')}
-                value={displayName}
-                onChange={(event) => {
-                  setDisplayName(event.target.value.slice(0, 60));
-                  setError(null);
-                }}
-                maxLength={60}
-                disabled={busy}
-              />
-            </label>
-          )}
-
-          <label className="field">
-            <span className="field-label">{t('auth.emailLabel')}</span>
-            <input
-              type="email"
-              name="email"
-              autoComplete="email"
-              inputMode="email"
-              placeholder={t('auth.emailPlaceholder')}
-              value={email}
-              onChange={(event) => {
-                setEmail(event.target.value);
-                setError(null);
-              }}
-              disabled={busy}
-            />
-          </label>
-
-          <label className="field">
-            <span className="field-label">
-              {mode === 'register' ? t('auth.passwordRegisterLabel') : t('auth.passwordLabel')}
-            </span>
-            <input
-              type="password"
-              name="password"
-              autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-              placeholder="••••••••"
-              value={password}
-              onChange={(event) => {
-                setPassword(event.target.value);
-                setError(null);
-              }}
-              disabled={busy}
-            />
-          </label>
-
-          {error && <ErrorBanner message={error} />}
-          {info && <InfoBanner message={info} />}
-
-          <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
-            {loading ? (
-              <>
-                <Spinner /> {t('auth.waiting')}
-              </>
-            ) : mode === 'login' ? (
-              t('auth.submitLogin')
-            ) : (
-              t('auth.submitRegister')
-            )}
-          </button>
-
-          {mode === 'login' && (
-            <div className="auth-forgot">
-              <button
-                type="button"
-                className="text-btn"
-                onClick={handlePasswordReset}
-                disabled={busy}
-              >
-                {t('auth.forgot')}
-              </button>
-            </div>
-          )}
-
-          <div className="auth-divider" aria-hidden="true">
-            <span />
-            <em>{t('auth.or')}</em>
-            <span />
-          </div>
-
+        <div className="glass auth-card">
           <button
             type="button"
             className="btn btn-secondary btn-block google-btn"
@@ -271,22 +187,115 @@ export function AuthView({ initialError }: { initialError?: string | null }) {
           >
             {googleLoading ? (
               <>
-                <Spinner /> {t('auth.waiting')}
+                <Spinner /> {t('auth.googleWorking')}
               </>
             ) : (
               <>
-                <span className="google-g" aria-hidden="true">
-                  G
-                </span>
-                {t('auth.google')}
+                <GoogleIcon /> {t('auth.google')}
               </>
             )}
           </button>
-        </form>
+
+          <div className="auth-divider" aria-hidden="true">
+            <span>{t('auth.or')}</span>
+          </div>
+
+          <form className="auth-form" onSubmit={handleSubmit} noValidate>
+            {mode === 'register' && (
+              <label className="field">
+                <span className="field-label">{t('auth.displayName')}</span>
+                <input
+                  type="text"
+                  name="name"
+                  autoComplete="name"
+                  placeholder={t('auth.displayNamePlaceholder')}
+                  value={displayName}
+                  onChange={(event) => {
+                    setDisplayName(event.target.value.slice(0, 60));
+                    setError(null);
+                  }}
+                  maxLength={60}
+                  disabled={busy}
+                />
+              </label>
+            )}
+
+            <label className="field">
+              <span className="field-label">{t('auth.email')}</span>
+              <input
+                type="email"
+                name="email"
+                autoComplete="email"
+                inputMode="email"
+                placeholder={t('auth.emailPlaceholder')}
+                value={email}
+                onChange={(event) => {
+                  setEmail(event.target.value);
+                  setError(null);
+                }}
+                disabled={busy}
+              />
+            </label>
+
+            <label className="field">
+              <span className="field-label">
+                {mode === 'register' ? t('auth.passwordNew') : t('auth.password')}
+              </span>
+              <input
+                type="password"
+                name="password"
+                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                placeholder={t('auth.passwordPlaceholder')}
+                value={password}
+                onChange={(event) => {
+                  setPassword(event.target.value);
+                  setError(null);
+                }}
+                disabled={busy}
+              />
+            </label>
+
+            {shownError && <ErrorBanner message={shownError} />}
+            {info && <InfoBanner message={info} />}
+
+            <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
+              {loading ? (
+                <>
+                  <Spinner /> {t('auth.working')}
+                </>
+              ) : mode === 'login' ? (
+                t('auth.submitLogin')
+              ) : (
+                t('auth.submitRegister')
+              )}
+            </button>
+
+            {mode === 'login' && (
+              <div className="auth-forgot">
+                <button
+                  type="button"
+                  className="text-btn"
+                  onClick={handlePasswordReset}
+                  disabled={busy}
+                >
+                  {t('auth.forgot')}
+                </button>
+              </div>
+            )}
+          </form>
+        </div>
 
         <p className="auth-note">{t('auth.note')}</p>
 
-        <FooterLinks onNavigate={navigate} />
+        <nav className="legal-links" aria-label="Legal">
+          <button type="button" className="text-btn" onClick={() => navigate(LEGAL_PATHS.privacy)}>
+            {t('auth.legalPrivacy')}
+          </button>
+          <span aria-hidden="true">·</span>
+          <button type="button" className="text-btn" onClick={() => navigate(LEGAL_PATHS.imprint)}>
+            {t('auth.legalImprint')}
+          </button>
+        </nav>
       </div>
     </main>
   );

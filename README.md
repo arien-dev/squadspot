@@ -6,7 +6,7 @@ Das Backend läuft auf **Supabase im kostenlosen Tarif (Free)**, die Web-App wir
 
 - **Android:** Kotlin, Jetpack Compose, Material 3, Hilt, Coroutines/Flow, supabase-kt 3.0.3 (Auth/PostgREST/Realtime), Ktor, kotlinx.serialization, FusedLocation, Google Maps Compose, Jetpack Glance, DataStore.
 - **iOS:** Swift 5.9+, SwiftUI, `@Observable`/MVVM, async/await, supabase-swift 2.56.0, MapKit, CoreLocation, WidgetKit, App Groups, XcodeGen (Xcode 16.3 oder neuer).
-- **Web:** React 19, Vite, TypeScript, `@supabase/supabase-js`, Leaflet mit OpenStreetMap-Kacheln. Anmeldung, Squad-Erstellung, Beitritt per Code, Passwort-Reset und Live-Karte unter `apps/web`; Hosting kostenlos über Cloudflare Pages. Standort teilen geht nur in den Apps.
+- **Web:** React 19, Vite, TypeScript, `@supabase/supabase-js`, Leaflet mit OpenStreetMap-Kacheln. Anmeldung (E-Mail/Passwort oder Google), Squad-Erstellung, Beitritt per Code, Passwort-Reset, Einstellungen, Impressum/Datenschutz und Live-Karte unter `apps/web`; Hosting kostenlos über Cloudflare Pages.
 - **Backend:** Supabase (Postgres, Auth mit E-Mail/Passwort, Realtime). Eine SQL-Migration legt Tabellen, Trigger, Row-Level-Security-Regeln und RPCs an. Kein eigener Server, keine Edge Functions.
 - **Design:** monochromes Swiss-/Brutalist-Layout mit zurückhaltendem Liquid Glass. Einziger Akzent ist der Live-Punkt (`#00C853` hell / `#00E676` dunkel).
 
@@ -24,7 +24,7 @@ Das Backend läuft auf **Supabase im kostenlosen Tarif (Free)**, die Web-App wir
 | Deep Link | `squadspot://squad/{squadId}` (Widget, Notification, externer Intent) | `squadspot://squad/{squadId}` (Widget, Benachrichtigung, URL-Scheme) |
 | Icons | Adaptiv + monochrom + Legacy-PNGs, 512-px-Play-Icon | `AppIcon.appiconset` mit allen iPhone-Größen und 1024-px-Icon |
 
-**Web (`apps/web`):** Deutsch und Englisch mit Sprachumschalter, echter Hell/Dunkel/System-Modus, Anmeldung per E-Mail/Passwort **oder Google (Supabase OAuth)**, Registrierung, Passwort-Reset; Squad erstellen, beitreten, umbenennen und verlassen; Live-Karte mit Initialen-Pins, Status, Distanz und Akku; Mitgliederliste; Squad-Umschalter; Einstellungen (Anzeigename ändern, Passwort ändern, Konto löschen, Sprache, Design, „Made with <3 by arien-dev“); Impressum unter `/impressum` und Datenschutz unter `/datenschutz`; **Standort einmalig im Browser teilen** über die Browser-Standortabfrage (`share_location_once`). Danach steht bei dem Mitglied „Einmalig im Browser geteilt von …“. Live-Teilen mit Hintergrund-Updates bleibt der Android- und iOS-App vorbehalten.
+**Web (`apps/web`):** Deutsch und Englisch mit Sprachumschalter, echter Hell/Dunkel/System-Modus, Anmeldung per E-Mail/Passwort **oder Google (Supabase OAuth)**, Registrierung, Passwort-Reset; Squad erstellen, beitreten, umbenennen und verlassen; Live-Karte mit Initialen-Pins, Status, Distanz und Akku; Mitgliederliste; Squad-Umschalter; Einstellungen (Anzeigename ändern, Konto löschen, Sprache, Design, „Made with <3 by arien-dev“); Impressum unter `/impressum` und Datenschutz unter `/datenschutz`; **Standort einmalig im Browser teilen** über die Browser-Standortabfrage (`publish_web_location`, 1 Stunde sichtbar). Danach steht bei dem Mitglied „Einmalig im Browser geteilt von …“. Live-Teilen mit Hintergrund-Updates bleibt der Android- und iOS-App vorbehalten.
 
 ## Projektstruktur
 
@@ -42,9 +42,8 @@ squadspot/
 ├── shared/
 │   ├── supabase/
 │   │   ├── migrations/0001_init.sql   Tabellen, Trigger, RLS, RPCs, Realtime
-│   │   ├── migrations/0002_google_and_browser_share.sql   Google-Namen + einmaliges Browser-Teilen
 │   │   ├── SCHEMA.md                  Datenvertrag für alle Clients
-│   │   └── tests/                     PGlite-Tests (92 Fälle)
+│   │   └── tests/                     PGlite-Tests (93 Fälle)
 │   └── design-tokens/tokens.json
 ├── docs/
 │   ├── SUPABASE_SETUP.md     Einrichtung nur mit iPad/iPhone, kostenlos
@@ -72,7 +71,7 @@ Die komplette Einrichtung – auch **nur mit iPad/iPhone und ohne PC** – steht
 Alle Schritte funktionieren im Browser (Safari auf iPad/iPhone). Ausführlich mit Screenshots-Pfaden, Testprotokoll und Fehlerbehebung: [docs/SUPABASE_SETUP.md](docs/SUPABASE_SETUP.md).
 
 1. Auf [supabase.com/dashboard](https://supabase.com/dashboard) einloggen, **New project** anlegen (Name z. B. `squadspot`, Region `Central EU (Frankfurt)`, Datenbank-Passwort notieren).
-2. **SQL Editor → New query**: nacheinander den Inhalt von [`shared/supabase/migrations/0001_init.sql`](shared/supabase/migrations/0001_init.sql) und [`shared/supabase/migrations/0002_google_and_browser_share.sql`](shared/supabase/migrations/0002_google_and_browser_share.sql) einfügen und jeweils **Run** drücken. Beide Migrationen sind wiederholbar; 0001 legt Tabellen, Trigger, RLS-Regeln, RPCs und Realtime an, 0002 ergänzt Google-Namen und das einmalige Browser-Teilen.
+2. **SQL Editor → New query**: den Inhalt von [`shared/supabase/migrations/0001_init.sql`](shared/supabase/migrations/0001_init.sql) einfügen und **Run** drücken. Die Migration ist wiederholbar und legt Tabellen, Trigger, RLS-Regeln, RPCs und die Realtime-Publikation an.
 3. **Authentication → Sign In / Providers → Email**: Anbieter aktivieren und **Confirm email ausschalten** (die Registrierung liefert dann sofort eine Sitzung). Optional **Google** aktivieren: In der Google Cloud Console einen OAuth-Client (Webanwendung) anlegen, als Authorized redirect URI `https://<project-ref>.supabase.co/auth/v1/callback` eintragen und Client-ID/Secret unter **Authentication → Sign In / Providers → Google** eintragen. Die Schritte stehen ausführlich in [docs/SUPABASE_SETUP.md](docs/SUPABASE_SETUP.md). Für Passwort-Reset-Mails an Freunde ist eigener SMTP-Versand nötig (**Authentication → SMTP Settings**, z. B. Brevo/Resend mit kostenlosem Kontingent): Der eingebaute Test-Mailversand liefert nur an Team-Adressen des eigenen Supabase-Projekts. Die URL Configuration folgt in Schritt 7, sobald die Cloudflare-Adresse feststeht.
 4. **Project Settings**: Unter **Data API** die `Project URL` und unter **API Keys** den **Publishable key** (`sb_publishable_...`) kopieren; in älteren Dashboards heißen beide Bereiche zusammen **API** und der Schlüssel **anon public** (`eyJ...`, funktioniert weiterhin als Fallback, wird aber Anfang 2027 abgekündigt). Beide Werte sind keine Geheimnisse im engeren Sinn; der Zugriff wird vollständig von den RLS-Regeln begrenzt. Den `service_role`-Key bzw. `sb_secret_...` niemals in Clients oder ins Repository legen.
 5. Auf GitHub unter **Settings → Secrets and variables → Actions → Variables** zwei Repository-Variablen anlegen: `SUPABASE_URL` und `SUPABASE_ANON_KEY` (optional `MAPS_API_KEY` für Android Maps). Sie versorgen die Android-/iOS-Builds, die CI und den Keep-Alive-Ping.
@@ -95,7 +94,7 @@ npm ci
 npm test
 ```
 
-Die Tests laufen mit PGlite (Postgres in WebAssembly) und einer kleinen Supabase-Shim (Rollen, `auth.users`, `auth.uid()`). 92 Fälle prüfen Profil-Trigger (inklusive Google-`full_name`/`name`), Grants, RLS-Sichtbarkeit (direkte Profilabfrage nur eigene Zeile; Mitgliederprofile über `get_squad_members` ohne E-Mail und Squad-IDs), Squad-RPCs, Standort-Veröffentlichung (inklusive Grob-Rundung, Pause, Timer, Ablauf, `shared_once`), einmaliges Browser-Teilen (`share_location_once`), Grenzen (30 Squads, 50 Mitglieder), Owner-Übergabe, Kontolöschung und die Wiederholbarkeit beider Migrationen.
+Die Tests laufen mit PGlite (Postgres in WebAssembly) und einer kleinen Supabase-Shim (Rollen, `auth.users`, `auth.uid()`). 93 Fälle prüfen Profil-Trigger (inklusive Google-`full_name`/`name`), Grants, RLS-Sichtbarkeit (direkte Profilabfrage nur eigene Zeile; Mitgliederprofile über `get_squad_members` ohne E-Mail und Squad-IDs), Squad-RPCs, Standort-Veröffentlichung (inklusive Grob-Rundung, Pause, Timer, Ablauf, `source`), einmaliges Browser-Teilen (`publish_web_location`), Grenzen (30 Squads, 50 Mitglieder), Owner-Übergabe, Kontolöschung und die Wiederholbarkeit der Migration.
 
 ## 3. Android bauen und installieren
 
@@ -164,7 +163,7 @@ cp .env.example .env.local   # VITE_SUPABASE_URL und VITE_SUPABASE_ANON_KEY eint
 npm run dev                  # http://localhost:3000
 ```
 
-Ohne `.env.local` zeigt die Web-App eine Einrichtungsseite. Registrierung, Anmeldung (E-Mail/Passwort oder Google), Passwort-Reset, Squad-Erstellung, Beitritt, Umbenennen und Verlassen laufen über Supabase Auth und die RPCs der Migration. Die Karte nutzt Leaflet mit OpenStreetMap-Kacheln (monochrom per CSS-Filter, kein zusätzlicher API-Key nötig). Die Web-App kann Standorte **einmalig im Browser** über `share_location_once` veröffentlichen; dauerhafte Standort-Updates kommen nur aus den Apps. Sprache (Deutsch/Englisch) und Design (Hell/Dunkel/System) werden lokal gespeichert; die Routen `/impressum`, `/datenschutz` und `/settings` werden über `public/_redirects` auch bei direktem Aufruf von Cloudflare Pages ausgeliefert.
+Ohne `.env.local` zeigt die Web-App eine Einrichtungsseite. Registrierung, Anmeldung (E-Mail/Passwort oder Google), Passwort-Reset, Squad-Erstellung, Beitritt, Umbenennen und Verlassen laufen über Supabase Auth und die RPCs der Migration. Die Karte nutzt Leaflet mit OpenStreetMap-Kacheln (monochrom per CSS-Filter, kein zusätzlicher API-Key nötig). Die Web-App kann Standorte **einmalig im Browser** über `publish_web_location` veröffentlichen; dauerhafte Standort-Updates kommen nur aus den Apps. Sprache (Deutsch/Englisch) und Design (Hell/Dunkel/System) werden lokal gespeichert; die Routen `/impressum`, `/datenschutz` und `/settings` werden über `public/_redirects` auch bei direktem Aufruf von Cloudflare Pages ausgeliefert.
 
 **Deployment:** Die Web-App wird von **Cloudflare Pages** über die Git-Integration gebaut und ausgeliefert. Jeder Push auf `main` (und „Retry deployment“ im Cloudflare-Dashboard) baut `apps/web` mit `npm run build` (Root `apps/web`, Ausgabe `dist`, `NODE_VERSION=22`) und veröffentlicht unter `https://<projektname>.pages.dev`. Die App nutzt absolute Asset-Pfade (`base: '/'`). `VITE_SUPABASE_URL` und `VITE_SUPABASE_ANON_KEY` stehen im Pages-Projekt; Vite bettet sie beim Build ein, deshalb nach Änderungen neu deployen. `.github/workflows/web-ci.yml` prüft nur Tests und den Produktions-Build und deployt nicht.
 
@@ -176,7 +175,7 @@ Ohne `.env.local` zeigt die Web-App eine Einrichtungsseite. Registrierung, Anmel
 | `ios-ci.yml` | Änderungen in `apps/ios/**`, manuell | XcodeGen, Supabase-Werte in `SupabaseConfig.swift`, `xcodebuild` ohne Signing auf `macos-latest` |
 | `ios-ipa.yml` | Änderungen in `apps/ios/**` auf `main`, manuell | Baut ein unsigniertes IPA (Release-Archiv + `Payload`-ZIP) und lädt es als Artifact `squadspot-ios-ipa-unsigned` hoch |
 | `web-ci.yml` | Änderungen in `apps/web/**`, manuell | Node 22, 16 Unit-Tests, TypeScript-Check, Vite-Produktions-Build als Artifact (kein Deploy; Hosting übernimmt Cloudflare Pages) |
-| `supabase-ci.yml` | Änderungen in `shared/supabase/**` | Node 22, PGlite-SQL-Tests (92 Fälle) |
+| `supabase-ci.yml` | Änderungen in `shared/supabase/**` | Node 22, PGlite-SQL-Tests (93 Fälle) |
 | `keepalive.yml` | täglich 04:23 UTC, manuell | Leichter Lese-Request auf `profiles`, damit das Free-Projekt aktiv bleibt |
 
 Die CI nutzt ausschließlich Repository-Variablen; ohne `SUPABASE_URL`/`SUPABASE_ANON_KEY` bauen Android, iOS und Web mit Platzhaltern. Cloudflare Pages liest die Repository-Variablen nicht und braucht `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` und `NODE_VERSION=22` im Pages-Projekt. Der `service_role`-Key wird nirgends benötigt.
@@ -187,7 +186,7 @@ Alle Farben, Radien, Abstände, Typografie und Bewegungsgrößen stehen in [shar
 
 ## 8. Tests und Grenzen
 
-- **Getestet:** SQL-Migrationen mit PGlite (92 Fälle: Trigger inklusive Google-Namen, Grants, RLS, RPCs inklusive `get_squad_members` und `share_location_once`, Grenzen, Owner-Übergabe, Kontolöschung, Idempotenz), Android-Unit-Tests (20 Fälle: Invite-Codes, Statuslogik, Mapper, Fehlerübersetzung, Formatierer) und Web-Unit-Tests (16 Fälle: Invite-Codes, Statusauflösung, Distanz, Formatierer, Supabase-Mapping, Fehlermeldungen) sowie TypeScript-Check und Vite-Produktions-Build mit absoluten Asset-Pfaden (`base: '/'`). Android wurde lokal mit 19 Tests und Debug-APK gebaut; die aktuellen 20 Tests, der Android-Build und der iOS-Build (ohne Signierung) laufen in der CI. Der neue iOS-IPA-Workflow und die Google-Anmeldung konnten hier nicht ausgeführt werden (kein macOS/Xcode, kein Supabase-Projekt).
+- **Getestet:** SQL-Migration mit PGlite (93 Fälle: Trigger inklusive Google-Namen, Grants, RLS, RPCs inklusive `get_squad_members` und `publish_web_location`, Grenzen, Owner-Übergabe, Kontolöschung, Idempotenz), Android-Unit-Tests (20 Fälle: Invite-Codes, Statuslogik, Mapper, Fehlerübersetzung, Formatierer) und Web-Unit-Tests (16 Fälle: Invite-Codes, Statusauflösung, Distanz, Formatierer, Supabase-Mapping, Fehlermeldungen) sowie TypeScript-Check und Vite-Produktions-Build mit absoluten Asset-Pfaden (`base: '/'`). Android wurde lokal mit 19 Tests und Debug-APK gebaut; die aktuellen 20 Tests, der Android-Build und der iOS-Build (ohne Signierung) laufen in der CI. Die Web-Ansichten (Anmeldung mit Google-Knopf, Sprach- und Design-Umschalter, `/impressum`, `/datenschutz`) wurden im Browser geprüft; der iOS-IPA-Workflow und die Google-Anmeldung in der iOS-App konnten hier nicht ausgeführt werden (kein macOS/Xcode, kein Supabase-Projekt).
 - **Nicht geprüft:** UI-/Instrumentationstests, iOS-Unit-/UI-Tests, Web-E2E-Tests gegen ein echtes Supabase-Projekt und echte Geräte-/Emulator-Läufe. Ein Live-Test gegen ein echtes Supabase-Projekt und ein Live-Deploy auf Cloudflare Pages sind hier nicht möglich, weil kein Supabase- bzw. Cloudflare-Login und keine Geräte vorliegen; die Einrichtung und das Testprotokoll stehen in [docs/SUPABASE_SETUP.md](docs/SUPABASE_SETUP.md).
 - **Web:** Kein dauerhaftes Standort-Tracking im Browser. Nur wenn du „Standort einmalig teilen“ antippst, fragt der Browser einmal nach dem Standort und sendet einen einzelnen Fix. Die Karte nutzt OpenStreetMap-Kacheln über Leaflet (Daten gehen an openstreetmap.org).
 - **Kein Remote-Push:** FCM und APNs sind entfernt. Android zeigt lokale Hinweise, solange der Foreground-Service bzw. die App läuft; iOS zeigt lokale Hinweise nur bei aktiver App. Widgets funktionieren unabhängig davon. Echtes Hintergrund-Push würde einen kostenpflichtigen Apple-Developer-Account und einen Push-Dienst voraussetzen.

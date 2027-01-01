@@ -11,7 +11,8 @@ Das Backend ist ein **Supabase**-Projekt (Free-Tarif): Postgres-Datenbank, Supab
 | UID, E-Mail, Anzeigename, Initialen | Anmeldung, Identität im Squad | `profiles` (Supabase Auth speichert E-Mail und Passwort-Hash) | Eigenes Konto (inkl. E-Mail); Mitglieder gemeinsamer Squads sehen über `get_squad_members` nur Anzeigename und Initialen, niemals die E-Mail |
 | Sharing-Modus, Timer-Ende, Präzision, aktive Squad-IDs | Steuerung der Sichtbarkeit und Genauigkeit | `profiles` | Eigenes Konto; Mitglieder gemeinsamer Squads sehen über `get_squad_members` Sharing-Modus, Timer-Ende und Präzision; die Squad-IDs (Invite-Codes anderer Squads) sieht nur das eigene Konto und die RPCs |
 | Squad-Name, Owner, Mitgliederliste, Invite-Code | Gruppenverwaltung | `squads` (ID = Invite-Code) | Nur Mitglieder des Squads; Außenstehende sehen keine Squad-Zeilen |
-| Standort (Lat/Lng, Genauigkeit, Geschwindigkeit, Richtung) | Live-Karte und Widget | `locations` | Mitglieder gemeinsamer Squads, nur solange aktiv geteilt wird und `expires_at` nicht abgelaufen ist |
+| Standort (Lat/Lng, Genauigkeit, Geschwindigkeit, Richtung, `source` app/web) | Live-Karte und Widget; einmalige Browser-Teilen-Funktion | `locations` | Mitglieder gemeinsamer Squads, nur solange aktiv geteilt wird und `expires_at` nicht abgelaufen ist (App: 24 h, Browser-Einmalteilung: 1 h) |
+| Google-Anmeldung (E-Mail, Name, Profil-ID von Google) | Anmeldung ohne Passwort (optional) | Supabase Auth | Nur das eigene Konto; Google erhält die Anfrage zur Anmeldung |
 | Akkustand, Ladezustand | Einordnung der Aktualität | `locations` | Mitglieder gemeinsamer Squads, nur solange aktiv geteilt wird |
 | Widget-Snapshot | Anzeige auf Home-/Lock-Screen | lokal (DataStore bzw. App Group) | Nur auf dem eigenen Gerät |
 | Web-Sitzung (Supabase-Auth-Token) | Anmeldung in der Web-App | Browser-Speicher (`localStorage`) | Nur auf dem eigenen Gerät |
@@ -65,11 +66,11 @@ Hinweise:
 
 ### Web (`apps/web`)
 
-- Die Web-App fordert **keine** Standortberechtigung an und nutzt keine Geolocation-API. Sie schreibt keine Standort-Zeilen und keine Push-Tokens. Sie liest nur Profile, Squads und Standorte, die die Row-Level-Security-Regeln für das angemeldete Konto freigeben.
-- Anmeldung und Sitzung laufen über `@supabase/supabase-js` (E-Mail/Passwort); die Sitzung wird im Browser (`localStorage`) gespeichert, bis der Nutzer sich abmeldet.
+- Die Web-App fragt nur dann nach dem Standort, wenn der Nutzer ausdrücklich **„Standort einmalig teilen“** anklickt. Dann wird einmalig `navigator.geolocation.getCurrentPosition` aufgerufen und die Position über `publish_web_location` gespeichert (`source = 'web'`, Ablauf nach 1 Stunde, kein laufendes Tracking). Ohne Klick nutzt die Web-App keine Geolocation-API.
+- Anmeldung und Sitzung laufen über `@supabase/supabase-js` (E-Mail/Passwort oder Google OAuth); die Sitzung wird im Browser (`localStorage`) gespeichert, bis der Nutzer sich abmeldet. Sprache und Design werden ebenfalls in `localStorage` gespeichert.
 - Die Karte lädt Kacheln von OpenStreetMap (`tile.openstreetmap.org`). Dabei wird die IP-Adresse des Browsers an die OpenStreetMap Foundation übertragen; es werden keine Squad- oder Standortdaten in die Kachel-URLs geschrieben. Die Web-App wird über Cloudflare Pages ausgeliefert.
-- Die Web-App kann Squads erstellen und per Invite-Code beitreten (RPCs), aber keine Squads verlassen, umbenennen oder Konten löschen.
-- Zum Teilen des eigenen Standorts müssen Nutzer die Android- oder iOS-App verwenden.
+- Die Web-App kann Squads erstellen, beitreten, umbenennen und verlassen, den Anzeigenamen ändern, das Konto löschen und einmalig den Browser-Standort teilen. Push-Tokens gibt es nicht.
+- Für laufendes Live-Teilen brauchen Nutzer weiterhin die Android- oder iOS-App.
 
 ## Sichtbarkeit und Aufbewahrung
 
@@ -81,7 +82,7 @@ Hinweise:
 - **Verlassen eines Squads:** Der Nutzer verliert sofort den Lesezugriff auf die Mitglieder des Squads; die Mitglieder verlieren den Zugriff auf sein Profil und seinen Standort, sofern keine weitere gemeinsame Squad-ID besteht. Die RPC `leave_squad` entfernt die Squad-ID aus dem Profil und löscht den Standort, wenn kein Squad mehr übrig ist. Bleibt ein Squad übrig, wird der Standort beim nächsten Upload mit der neuen `squad_ids`-Liste geschrieben.
 - **Abmelden (Apps):** Beim Abmelden löschen Android und iOS die eigene `locations`-Zeile (best effort), damit der letzte Standort nicht bis zum Ablauf sichtbar bleibt.
 - **Konto löschen:** In den Apps Passwortbestätigung (erneuter Login), in der Web-App Bestätigung durch Eingabe von `LÖSCHEN`/`DELETE` (damit auch Google-Konten ohne Passwort löschen können); danach `delete_my_account`: Squads verlassen (Owner-Übergabe oder Löschung), Standort, Profil und Auth-Konto löschen. Der Vorgang ist nicht umkehrbar.
-- **Einmaliges Teilen im Browser:** Die Web-App fragt nur nach Klick auf „Standort einmalig teilen“ über die Browser-Standortabfrage nach der Position und sendet einen einzelnen Fix über `share_location_once` (Flag `shared_once = true`). Es gibt kein automatisches Update und kein Hintergrund-Tracking im Browser.
+- **Einmaliges Teilen im Browser:** Die Web-App fragt nur nach Klick auf „Standort einmalig teilen“ über die Browser-Standortabfrage nach der Position und sendet einen einzelnen Fix über `publish_web_location` (Spalte `source = 'web'`, sichtbar für 1 Stunde). Es gibt kein automatisches Update und kein Hintergrund-Tracking im Browser.
 
 ## Empfänger und Auftragsverarbeiter
 
@@ -94,7 +95,7 @@ Hinweise:
 
 ## Sicherheit
 
-- Die SQL-Migration aktiviert Row-Level-Security auf `profiles`, `squads` und `locations`. `profiles`-Zeilen sind direkt nur für das eigene Konto lesbar (auch Realtime liefert Profiländerungen nur an den Besitzer); Mitglieder gemeinsamer Squads erhalten die öffentlichen Profilfelder über die RPC `get_squad_members()` ohne E-Mail und ohne `active_squad_ids`. Fremde Profile, Squads und Standorte sind ohne gemeinsame Squad-ID nicht lesbar; Details und Testfälle: `shared/supabase/migrations/0001_init.sql`, `shared/supabase/migrations/0002_google_and_browser_share.sql` und `shared/supabase/tests/run-tests.mjs` (92 Fälle).
+- Die SQL-Migration aktiviert Row-Level-Security auf `profiles`, `squads` und `locations`. `profiles`-Zeilen sind direkt nur für das eigene Konto lesbar (auch Realtime liefert Profiländerungen nur an den Besitzer); Mitglieder gemeinsamer Squads erhalten die öffentlichen Profilfelder über die RPC `get_squad_members()` ohne E-Mail und ohne `active_squad_ids`. Fremde Profile, Squads und Standorte sind ohne gemeinsame Squad-ID nicht lesbar; Details und Testfälle: `shared/supabase/migrations/0001_init.sql` und `shared/supabase/tests/run-tests.mjs`.
 - Schreibzugriffe auf Squads, Mitgliedschaften und Standorte laufen ausschließlich über `SECURITY DEFINER`-RPCs mit Eingabeprüfung und Transaktionssperren. Clients haben keine direkten `INSERT/UPDATE`-Rechte auf `profiles` (bis auf wenige freigegebene Spalten), `squads` oder `locations`.
 - Der Publishable-/anon-Key ist öffentlich (er steckt in Web-App und Apps) und gewährt nur, was die RLS-Regeln erlauben. Der `service_role`-Key bzw. `sb_secret_...` wird nirgends in Clients oder im Repository verwendet.
 - Es werden keine Standortkoordinaten in Logs, Analytics oder Hinweis-Texten geschrieben. Squad-IDs/Codes sind als Geheimnis zu behandeln und nicht in Crash-Reports oder Deep-Link-Analytics aufzunehmen.
