@@ -12,7 +12,7 @@ import de.ariendev.squadspot.ui.AppViewModel
 import de.ariendev.squadspot.ui.SquadSpotRoot
 import de.ariendev.squadspot.ui.theme.SquadSpotTheme
 import io.github.jan.supabase.SupabaseClient
-import io.github.jan.supabase.auth.handleDeeplink
+import io.github.jan.supabase.auth.handleDeeplinks
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import javax.inject.Inject
@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
     private fun handleAuthRedirect(intent: Intent?) {
         val data = intent?.data ?: return
         if (data.scheme == "squadspot" && data.host == "login-callback") {
-            supabase.handleDeeplink(intent)
+            supabase.handleDeeplinks(intent)
         }
     }
 
