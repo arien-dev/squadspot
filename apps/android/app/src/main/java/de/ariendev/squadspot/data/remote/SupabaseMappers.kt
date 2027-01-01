@@ -41,6 +41,7 @@ data class ProfileRow(
     val id: String,
     @SerialName("display_name") val displayName: String = "Unbekannt",
     val initials: String = "",
+    @SerialName("avatar_path") val avatarPath: String? = null,
     val email: String = "",
     @SerialName("sharing_mode") val sharingMode: String = "live",
     @SerialName("sharing_precision") val sharingPrecision: String = "precise",

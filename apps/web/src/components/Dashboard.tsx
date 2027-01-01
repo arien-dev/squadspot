@@ -6,6 +6,7 @@ import { localizeMessage } from '../lib/errors';
 import { usePreferences } from '../lib/preferences';
 import { isSettingsPath, navigate, SETTINGS_PATH, usePath } from '../lib/router';
 import type { User } from '../lib/auth';
+import { Avatar } from './Avatar';
 import { BrandMark } from './BrandMark';
 import { ErrorBanner, Spinner } from './Feedback';
 import { MapPanel } from './MapPanel';
@@ -70,6 +71,8 @@ export function Dashboard({ uid, email, user }: { uid: string; email: string | n
         email={profile?.email || email || null}
         hasEmailLogin={hasEmailLogin(user)}
         displayName={profile?.displayName ?? ''}
+        avatarPath={profile?.avatarPath ?? null}
+        onProfileChanged={refresh}
         onBack={() => navigate('/', true)}
       />
     );
@@ -81,9 +84,7 @@ export function Dashboard({ uid, email, user }: { uid: string; email: string | n
         <BrandMark compact />
         <div className="header-user">
           {profile && (
-            <span className="avatar avatar-sm" aria-hidden="true">
-              {profile.initials}
-            </span>
+            <Avatar initials={profile.initials} avatarPath={profile.avatarPath} size="sm" />
           )}
           <span className="header-identity">
             <span className="header-name">{profile?.displayName ?? '…'}</span>

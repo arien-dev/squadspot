@@ -58,6 +58,32 @@ await db.exec(`
     as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
   grant execute on function auth.uid() to anon, authenticated;
   create publication supabase_realtime;
+
+  -- Minimal Supabase Storage shim so the avatars bucket and its RLS policies
+  -- are exercised by the migration tests.
+  create schema storage;
+  grant usage on schema storage to anon, authenticated;
+  create table storage.buckets (
+    id text primary key,
+    name text not null,
+    public boolean not null default false,
+    file_size_limit bigint,
+    allowed_mime_types text[]
+  );
+  create table storage.objects (
+    id uuid primary key default gen_random_uuid(),
+    bucket_id text not null references storage.buckets (id),
+    name text not null,
+    owner uuid,
+    unique (bucket_id, name)
+  );
+  alter table storage.objects enable row level security;
+  create function storage.foldername(name text) returns text[]
+    language sql immutable
+    as $$ select (string_to_array(name, '/'))[1:greatest(array_length(string_to_array(name, '/'), 1) - 1, 0)] $$;
+  grant all on storage.buckets to anon, authenticated;
+  grant all on storage.objects to anon, authenticated;
+  grant execute on function storage.foldername(text) to anon, authenticated;
 `);
 
 await db.exec(migration);
@@ -178,6 +204,7 @@ const grants = await one(`
     has_column_privilege('authenticated', 'public.profiles', 'email', 'UPDATE') as profile_email_update,
     has_column_privilege('authenticated', 'public.profiles', 'active_squad_ids', 'UPDATE') as profile_squads_update,
     has_column_privilege('authenticated', 'public.profiles', 'sharing_mode', 'UPDATE') as profile_mode_update,
+    has_column_privilege('authenticated', 'public.profiles', 'avatar_path', 'UPDATE') as profile_avatar_update,
     has_function_privilege('anon', 'public.create_squad(text)', 'EXECUTE') as anon_create,
     has_function_privilege('anon', 'public.publish_location(double precision,double precision,double precision,double precision,double precision,double precision,boolean)', 'EXECUTE') as anon_publish,
     has_function_privilege('authenticated', 'public.create_squad(text)', 'EXECUTE') as auth_create,
@@ -189,6 +216,7 @@ const grants = await one(`
 `);
 equal('grants: no direct profile/squad/location writes', [grants.profile_insert, grants.squad_insert, grants.squad_update, grants.squad_delete, grants.location_insert, grants.location_update], [false, false, false, false, false, false]);
 equal('grants: protected profile columns', [grants.profile_email_update, grants.profile_squads_update, grants.profile_mode_update], [false, false, true]);
+equal('grants: avatar path update allowed', grants.profile_avatar_update, true);
 equal('grants: RPC execute only for signed-in users', [grants.anon_create, grants.anon_publish, grants.auth_create, grants.auth_internal_leave, grants.auth_members, grants.anon_members, grants.anon_web_location, grants.auth_web_location], [false, false, true, false, true, false, false, true]);
 
 // ---------------------------------------------------------------------------
@@ -259,6 +287,51 @@ equal('profiles: foreign update affects no rows', updatedForeign.length, 0);
 const renamedProfile = await asUser(U.anna, () => one(`update public.profiles set display_name = 'Anna B', initials = 'zz', sharing_precision = 'coarse' where id = $1 returning *`, [U.anna]));
 equal('profiles: initials recomputed on update', renamedProfile.initials, 'AB');
 equal('profiles: precision update allowed', renamedProfile.sharing_precision, 'coarse');
+
+// Profile pictures: own Storage folder only, exposed to squad-mates via RPC.
+const annaAvatar = `${U.anna}/11111111-2222-4333-8444-555555555555.jpg`;
+const avatarProfile = await asUser(U.anna, () => one(
+  `update public.profiles set avatar_path = $1 where id = $2 returning avatar_path`,
+  [annaAvatar, U.anna],
+));
+equal('avatar: own path saved', avatarProfile.avatar_path, annaAvatar);
+const annaAsSeenWithAvatar = await asUser(U.ben, () => one('select avatar_path from public.get_squad_members() where id = $1', [U.anna]));
+equal('get_squad_members: avatar path for squad-mate', annaAsSeenWithAvatar.avatar_path, annaAvatar);
+await expectError(
+  'avatar: path in a foreign folder rejected',
+  () => asUser(U.ben, () => q('update public.profiles set avatar_path = $1 where id = $2', [annaAvatar, U.ben])),
+  'Ungültiger Avatar-Pfad.',
+);
+await expectError(
+  'avatar: unsupported file type rejected',
+  () => asUser(U.anna, () => q('update public.profiles set avatar_path = $1 where id = $2', [`${U.anna}/11111111-2222-4333-8444-555555555555.gif`, U.anna])),
+  'Ungültiger Avatar-Pfad.',
+);
+const clearedAvatar = await asUser(U.anna, () => one('update public.profiles set avatar_path = null where id = $1 returning avatar_path', [U.anna]));
+equal('avatar: path can be removed', clearedAvatar.avatar_path, null);
+await asUser(U.anna, () => q('update public.profiles set avatar_path = $1 where id = $2', [annaAvatar, U.anna]));
+
+// Storage bucket and policies for the avatars.
+const avatarBucket = await one(`select * from storage.buckets where id = 'avatars'`);
+equal('storage: avatars bucket is public with limits', [avatarBucket?.public, Number(avatarBucket?.file_size_limit), avatarBucket?.allowed_mime_types], [true, 2097152, ['image/jpeg', 'image/png', 'image/webp']]);
+const uploadedAvatar = await asUser(U.anna, () => q(`insert into storage.objects (bucket_id, name) values ('avatars', $1) returning name`, [annaAvatar]));
+equal('storage: user uploads into own avatar folder', uploadedAvatar.length, 1);
+await expectError(
+  'storage: upload into foreign avatar folder rejected',
+  () => asUser(U.ben, () => q(`insert into storage.objects (bucket_id, name) values ('avatars', $1)`, [`${U.anna}/22222222-2222-4333-8444-555555555555.jpg`])),
+  'row-level security',
+);
+await expectError(
+  'storage: anonymous upload rejected',
+  () => asAnon(() => q(`insert into storage.objects (bucket_id, name) values ('avatars', $1)`, [`${U.anna}/22222222-2222-4333-8444-555555555555.jpg`])),
+  'row-level security',
+);
+const foreignAvatarDelete = await asUser(U.ben, () => q('delete from storage.objects where name = $1 returning name', [annaAvatar]));
+equal('storage: cannot delete foreign avatar object', foreignAvatarDelete.length, 0);
+const foreignObjects = await asUser(U.ben, () => q(`select name from storage.objects where bucket_id = 'avatars'`));
+equal('storage: cannot list foreign avatar objects', foreignObjects.length, 0);
+const ownObjects = await asUser(U.anna, () => q(`select name from storage.objects where bucket_id = 'avatars'`));
+equal('storage: user lists own avatar objects', ownObjects.map((row) => row.name), [annaAvatar]);
 
 // ---------------------------------------------------------------------------
 // 5. Locations: publish, rounding, RLS, pause
@@ -360,11 +433,34 @@ await asAdmin(() => q(`update public.squads set name = name`));
 const accountSquad = await asUser(U.hugo, () => one(`select * from public.create_squad('Hugo Squad')`));
 await asUser(U.ida, () => q(`select * from public.join_squad($1)`, [accountSquad.id]));
 await asUser(U.ida, () => q(`select * from public.publish_location(48.1, 11.5, 8, null, null, 60, false)`));
+const idaAvatar = `${U.ida}/33333333-2222-4333-8444-555555555555.jpg`;
+await asAdmin(() => q(`insert into storage.objects (bucket_id, name) values ('avatars', $1), ('avatars', $2)`, [idaAvatar, `${U.anna}/44444444-2222-4333-8444-555555555555.jpg`]));
+// Current Supabase projects reject direct SQL DELETE on Storage tables
+// (statement-level trigger unless storage.allow_delete_query=true). Mirror
+// that guard so this test fails if delete_my_account() ever deletes storage
+// rows directly; real cleanup goes through the Storage API in the web client.
+await db.exec(`
+  create function storage.prevent_direct_deletes() returns trigger
+    language plpgsql as $$
+  begin
+    if current_setting('storage.allow_delete_query', true) is distinct from 'true' then
+      raise exception 'Direct deletion from storage tables is not allowed. Use the Storage API instead.' using errcode = '42501';
+    end if;
+    return null;
+  end $$;
+  create trigger squadspot_test_prevent_storage_deletes
+    before delete on storage.objects
+    for each statement execute function storage.prevent_direct_deletes();
+`);
 
 await expectError('delete_my_account: anon denied', () => asAnon(() => q('select public.delete_my_account()')), 'permission denied');
 await asUser(U.ida, () => q('select public.delete_my_account()'));
 equal('delete_my_account: auth user removed', (await one('select count(*)::int as c from auth.users where id = $1', [U.ida])).c, 0);
 equal('delete_my_account: profile and location removed', [(await one('select count(*)::int as c from public.profiles where id = $1', [U.ida])).c, (await one('select count(*)::int as c from public.locations where uid = $1', [U.ida])).c], [0, 0]);
+equal('delete_my_account: does not touch storage rows directly', [
+  (await one('select count(*)::int as c from storage.objects where name = $1', [idaAvatar])).c,
+  (await one('select count(*)::int as c from storage.objects where name = $1', [`${U.anna}/44444444-2222-4333-8444-555555555555.jpg`])).c,
+], [1, 1]);
 
 const afterMemberDeleted = await one('select * from public.squads where id = $1', [accountSquad.id]);
 equal('delete_my_account: squad keeps remaining member', afterMemberDeleted.member_uids, [U.hugo]);
@@ -378,6 +474,9 @@ equal('delete_my_account: owner auth user removed', (await one('select count(*):
 // ---------------------------------------------------------------------------
 await db.exec(migration);
 check('migration: can be re-run', true);
+equal('migration: avatars bucket kept once', (await one(`select count(*)::int as c from storage.buckets where id = 'avatars'`)).c, 1);
+equal('migration: avatar policies recreated once', (await one(`select count(*)::int as c from pg_policies where schemaname = 'storage' and tablename = 'objects' and policyname like 'squadspot_avatars_%'`)).c, 4);
+equal('migration: avatar path kept after re-run', (await one('select avatar_path from public.profiles where id = $1', [U.anna])).avatar_path, annaAvatar);
 
 // ---------------------------------------------------------------------------
 

@@ -1,9 +1,12 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { deleteAccount, updateDisplayName } from '../lib/auth';
+import { prepareAvatarImage, removeOwnAvatar, uploadPreparedAvatar } from '../lib/avatars';
+import { initialsFromDisplayName } from '../lib/domain';
 import { errorMessage } from '../lib/errors';
 import type { Lang } from '../lib/i18n';
 import { usePreferences } from '../lib/preferences';
 import { LEGAL_PATHS, navigate } from '../lib/router';
+import { Avatar } from './Avatar';
 import { BrandMark } from './BrandMark';
 import { ErrorBanner, InfoBanner, Spinner } from './Feedback';
 import { ThemeSwitcher } from './PreferencesControls';
@@ -13,6 +16,8 @@ interface SettingsViewProps {
   email: string | null;
   hasEmailLogin: boolean;
   displayName: string;
+  avatarPath: string | null;
+  onProfileChanged: () => void;
   onBack: () => void;
 }
 
@@ -26,6 +31,8 @@ export function SettingsView({
   email,
   hasEmailLogin,
   displayName,
+  avatarPath,
+  onProfileChanged,
   onBack,
 }: SettingsViewProps) {
   const { lang, setLang, t } = usePreferences();
@@ -35,6 +42,12 @@ export function SettingsView({
   const [nameError, setNameError] = useState<string | null>(null);
   const [nameInfo, setNameInfo] = useState<string | null>(null);
 
+  const [storedAvatarPath, setStoredAvatarPath] = useState<string | null>(avatarPath);
+  const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [avatarInfo, setAvatarInfo] = useState<string | null>(null);
+
   const [password, setPassword] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -43,6 +56,54 @@ export function SettingsView({
   useEffect(() => {
     if (!nameDirty && displayName) setName(displayName);
   }, [displayName, nameDirty]);
+
+  useEffect(() => {
+    setStoredAvatarPath(avatarPath);
+  }, [avatarPath]);
+
+  async function handleAvatarFile(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    // Reset so picking the same file again still fires a change event.
+    input.value = '';
+    if (!file || avatarBusy) return;
+    setAvatarBusy(true);
+    setAvatarError(null);
+    setAvatarInfo(null);
+    let previewUrl: string | null = null;
+    try {
+      const blob = await prepareAvatarImage(file);
+      previewUrl = URL.createObjectURL(blob);
+      setAvatarPreview(previewUrl);
+      const nextPath = await uploadPreparedAvatar(uid, storedAvatarPath, blob);
+      setStoredAvatarPath(nextPath);
+      setAvatarInfo(t('settings.avatarSaved'));
+      onProfileChanged();
+    } catch (cause) {
+      setAvatarError(errorMessage(cause, lang));
+    } finally {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      setAvatarPreview(null);
+      setAvatarBusy(false);
+    }
+  }
+
+  async function handleAvatarRemove() {
+    if (avatarBusy || !storedAvatarPath) return;
+    setAvatarBusy(true);
+    setAvatarError(null);
+    setAvatarInfo(null);
+    try {
+      await removeOwnAvatar(uid, storedAvatarPath);
+      setStoredAvatarPath(null);
+      setAvatarInfo(t('settings.avatarRemoved'));
+      onProfileChanged();
+    } catch (cause) {
+      setAvatarError(errorMessage(cause, lang));
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
 
   async function handleSaveName(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -83,7 +144,7 @@ export function SettingsView({
     setDeleting(true);
     setDeleteError(null);
     try {
-      await deleteAccount(email, hasEmailLogin ? password : null);
+      await deleteAccount(email, hasEmailLogin ? password : null, storedAvatarPath);
       // The auth listener in App switches to the sign-in view.
     } catch (cause) {
       setDeleteError(errorMessage(cause, lang));
@@ -111,6 +172,54 @@ export function SettingsView({
         <section className="glass settings-card" aria-labelledby="settings-profile">
           <div className="eyebrow" id="settings-profile">
             {t('settings.profileEyebrow')}
+          </div>
+          <div className="avatar-editor">
+            {avatarPreview ? (
+              <span className="avatar avatar-lg has-image" aria-hidden="true">
+                <img src={avatarPreview} alt="" />
+              </span>
+            ) : (
+              <Avatar
+                initials={initialsFromDisplayName(name.trim() || displayName || '?')}
+                avatarPath={storedAvatarPath}
+                size="lg"
+              />
+            )}
+            <div className="avatar-actions">
+              <div>
+                <div className="field-label">{t('settings.avatarLabel')}</div>
+                <p className="hint">{t('settings.avatarHint')}</p>
+              </div>
+              <div className="avatar-buttons">
+                <label className={`btn btn-secondary btn-sm avatar-file-btn${avatarBusy ? ' is-busy' : ''}`}>
+                  {avatarBusy ? (
+                    <>
+                      <Spinner /> {t('settings.avatarWorking')}
+                    </>
+                  ) : (
+                    t(storedAvatarPath ? 'settings.avatarChange' : 'settings.avatarChoose')
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleAvatarFile}
+                    disabled={avatarBusy}
+                  />
+                </label>
+                {storedAvatarPath && (
+                  <button
+                    type="button"
+                    className="text-btn"
+                    onClick={handleAvatarRemove}
+                    disabled={avatarBusy}
+                  >
+                    {t('settings.avatarRemove')}
+                  </button>
+                )}
+              </div>
+              {avatarError && <ErrorBanner message={avatarError} />}
+              {avatarInfo && <InfoBanner message={avatarInfo} />}
+            </div>
           </div>
           <form className="settings-form" onSubmit={handleSaveName} noValidate>
             <label className="field">

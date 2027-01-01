@@ -14,6 +14,8 @@ export interface UserProfile {
   uid: string;
   displayName: string;
   initials: string;
+  /** Storage path in the "avatars" bucket, or null when only initials are shown. */
+  avatarPath: string | null;
   email: string;
   sharingMode: SharingMode;
   sharingPrecision: SharingPrecision;
@@ -239,6 +241,7 @@ export function mapUser(uid: string, data: Data): UserProfile {
     uid: str(data?.id, uid),
     displayName,
     initials: str(data?.initials).slice(0, 2) || initialsFromDisplayName(displayName),
+    avatarPath: str(data?.avatar_path).trim() || null,
     email: str(data?.email),
     sharingMode: toSharingMode(data?.sharing_mode),
     sharingPrecision: toSharingPrecision(data?.sharing_precision),

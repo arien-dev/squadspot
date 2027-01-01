@@ -1,4 +1,5 @@
 import type { User } from '@supabase/supabase-js';
+import { deleteAvatarObject } from './avatars';
 import { UserFacingError } from './errors';
 import { supabase } from './supabase';
 
@@ -96,7 +97,11 @@ export async function updateDisplayName(uid: string, rawName: string): Promise<v
  * first (the client-side check the SQL contract asks for); OAuth-only accounts
  * pass null and confirm in the UI.
  */
-export async function deleteAccount(email: string | null, password: string | null): Promise<void> {
+export async function deleteAccount(
+  email: string | null,
+  password: string | null,
+  avatarPath: string | null = null,
+): Promise<void> {
   if (password !== null) {
     if (!email) throw new UserFacingError('Das Passwort ist falsch.');
     const { error: reauthError } = await supabase.auth.signInWithPassword({
@@ -105,6 +110,7 @@ export async function deleteAccount(email: string | null, password: string | nul
     });
     if (reauthError) throw new UserFacingError('Das Passwort ist falsch.');
   }
+  await deleteAvatarObject(avatarPath);
   const { error } = await supabase.rpc('delete_my_account');
   if (error) throw error;
   try {

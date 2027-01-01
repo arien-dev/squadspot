@@ -5,7 +5,7 @@ Diese Checkliste führt von einem frischen Supabase-Projekt zu einer veröffentl
 ## 1. Supabase-Projekt (kostenlos, Production)
 
 - [ ] Auf [supabase.com/dashboard](https://supabase.com/dashboard) ein Projekt anlegen (Free-Tarif, keine Kreditkarte); Region `Central EU (Frankfurt)` wählen; Datenbank-Passwort sicher speichern.
-- [ ] SQL-Migration `shared/supabase/migrations/0001_init.sql` im SQL Editor ausführen („Success. No rows returned“); Tabellen `profiles`, `squads`, `locations` prüfen.
+- [ ] SQL-Migration `shared/supabase/migrations/0001_init.sql` im SQL Editor ausführen („Success. No rows returned“); Tabellen `profiles`, `squads`, `locations` und den öffentlichen Storage-Bucket `avatars` prüfen.
 - [ ] Optional pg_cron unter **Database → Extensions** aktivieren und die Migration erneut ausführen (Aufräumjob für abgelaufene Standorte).
 - [ ] **Authentication → Sign In / Providers → Email:** Anbieter aktiv, **Confirm email aus**.
 - [ ] Auth-Rate-Limits prüfen und unter **Authentication → SMTP Settings** eigenen SMTP-Versand eintragen (z. B. Brevo/Resend); der eingebaute Test-Mailversand liefert nur an Team-Adressen des eigenen Supabase-Projekts, nicht an Freunde.
@@ -14,7 +14,7 @@ Diese Checkliste führt von einem frischen Supabase-Projekt zu einer veröffentl
 - [ ] **Authentication → URL Configuration:** Site URL = Cloudflare-Adresse (`https://<projektname>.pages.dev/`), Redirect URLs = `https://<projektname>.pages.dev/**` und ggf. `http://localhost:3000/**`. Nach einer eigenen Domain ebenfalls anpassen.
 - [ ] Cloudflare-Variablen geändert bzw. ergänzt → **Deployments → ⋯ → Retry deployment** (Vite bettet die Supabase-Werte beim Build ein).
 - [ ] **Actions → Supabase Keep-Alive → Run workflow** → `HTTP 200`; täglicher Ping verhindert das Pausieren nach 7 Tagen Inaktivität.
-- [ ] SQL-Tests lokal/CI grün: `cd shared/supabase/tests && npm ci && npm test` (93 Fälle).
+- [ ] SQL-Tests lokal/CI grün: `cd shared/supabase/tests && npm ci && npm test` (110 Fälle).
 - [ ] **[manuell]** Backups: Im Free-Tarif nicht enthalten. Vor einem öffentlichen Start entscheiden, ob ein kostenpflichtiger Tarif mit Backups nötig ist; andernfalls Export über **Database → Backups** (nur bei bezahlten Tarifen) bzw. regelmäßiger `pg_dump` einplanen.
 - [ ] Keine echten Zugangsdaten im Repository oder in der Web-App; der Publishable-/anon-Key ist öffentlich, der `service_role`-Key bzw. `sb_secret_...` bleibt geheim.
 
@@ -95,11 +95,12 @@ Diese Checkliste führt von einem frischen Supabase-Projekt zu einer veröffentl
 
 ### Sicherheit (Datenbank & RLS)
 
-- [ ] SQL-Tests (`cd shared/supabase/tests && npm test`) grün: 93 Fälle; CI-Workflow `supabase-ci.yml` grün.
-- [ ] Web-Unit-Tests (`cd apps/web && npm test`) grün: 16 Fälle; `npm run build` ohne Fehler; `dist` enthält keine Secrets.
+- [ ] SQL-Tests (`cd shared/supabase/tests && npm test`) grün: 110 Fälle; CI-Workflow `supabase-ci.yml` grün.
+- [ ] Web-Unit-Tests (`cd apps/web && npm test`) grün: 25 Fälle; `npm run build` ohne Fehler; `dist` enthält keine Secrets.
 - [ ] Mit zwei echten Konten ohne gemeinsamen Squad prüfen: fremdes Profil nicht lesbar, Squad-Tabelle liefert keine Zeilen, fremde Standorte nicht lesbar (z. B. per Browser-Konsole mit dem Publishable-/anon-Key und dem JWT eines Kontos).
 - [ ] Mit zwei Konten in einem gemeinsamen Squad prüfen: direkter `profiles`-Select liefert nur die eigene Zeile; `get_squad_members` liefert keine E-Mail und keine `active_squad_ids`; ein Mitglied kann dem anderen nicht in dessen andere Squads folgen, ohne den Code zu kennen.
-- [ ] Direkte Schreibversuche als `authenticated` (Profil-Spalten `email`/`active_squad_ids`, Squad-Insert, Standort-Insert) werden abgelehnt.
+- [ ] Direkte Schreibversuche als `authenticated` (Profil-Spalten `email`/`active_squad_ids`, Squad-Insert, Standort-Insert, Profilbild-Pfad mit fremder UID) werden abgelehnt.
+- [ ] Storage `avatars`: Profilbild in den eigenen Ordner hochladen funktioniert; Schreiben/Löschen im Ordner eines anderen Kontos wird per Storage-RLS abgelehnt; fremde Avatare sind nicht auflistbar; öffentliche URL zeigt das Bild; Konto löschen in der Web-App entfernt die Datei.
 - [ ] Der Publishable-/anon-Key allein liefert keine Daten (nur `[]`), RPCs sind ohne Anmeldung gesperrt.
 - [ ] SQL-Migration erneut ausführen: keine Fehler, Daten bleiben erhalten.
 - [ ] Realtime mit zwei Konten prüfen: Standort-Update erscheint innerhalb weniger Sekunden; pausiertes Mitglied verschwindet; ohne gemeinsamen Squad kommen keine Ereignisse an.
@@ -111,6 +112,8 @@ Diese Checkliste führt von einem frischen Supabase-Projekt zu einer veröffentl
 - [ ] Squad erstellen → Invite-Code kopieren; in der App mit zweitem Konto beitreten → Web zeigt das Mitglied mit Live-Pin, Distanz, Akku und Status; Squad-Umschalter bei mehreren Squads.
 - [ ] Pausiert das Mitglied in der App, verschwindet der Pin und der Status zeigt „Pausiert“; nach Fortsetzen erscheint der Pin wieder.
 - [ ] Browser fragt erst nach Klick auf „Standort einmalig teilen“ nach dem Standort; danach erscheint „Einmalig im Browser geteilt von …“ in der Mitgliederliste und der Standort ist 1 Stunde sichtbar (danach ausgeblendet).
+- [ ] **Safari auf iPadOS (echtes Gerät, HTTPS):** Tippen auf „Standort einmalig teilen“ öffnet den Systemdialog „Standort teilen?“; „Erlauben“ teilt den Standort, „Nicht erlauben“ zeigt die Fehlermeldung mit Anleitung für die Safari-Einstellungen. In einer eingebetteten Vorschau (iframe) erscheint der Hinweis „In neuem Tab öffnen“; als Home-Screen-App zeigt die Seite nach spätestens 20 Sekunden einen Hinweis statt endlos zu laden.
+- [ ] **Profilbilder (Web):** In den Einstellungen ein Bild auswählen → Zuschnitt auf 256 px JPEG, sofortiger Upload, Bild erscheint in Einstellungen, Kopfzeile, Mitgliederliste und Karten-Pin; „Profilbild entfernen“ löscht die Datei und zeigt wieder Initialen; nach Reload bleibt das Bild erhalten; Konto löschen in der Web-App entfernt es.
 - [ ] Einstellungen: Anzeigename ändern, Konto löschen (E-Mail-Konto mit Passwort, Google-Konto mit Bestätigung), „Made with <3 by arien-dev“ sichtbar; Squad umbenennen und verlassen funktioniert.
 - [ ] Sprachumschalter DE/EN übersetzt die ganze Oberfläche (inkl. `/impressum`, `/datenschutz`); Design-Umschalter System/Hell/Dunkel ändert die Seite sofort und bleibt nach Reload erhalten; `/impressum` und `/datenschutz` laden auch direkt (Deep Link).
 - [ ] „Mit Google fortfahren“ leitet zu Google und legt bei Erfolg ein Konto mit Anzeigename (Google-Name) an.

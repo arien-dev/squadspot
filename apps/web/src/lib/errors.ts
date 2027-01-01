@@ -35,9 +35,13 @@ const CODE_MESSAGES: Record<string, string> = {
   PGRST303: 'Bitte melde dich erneut an.',
   PGRST202:
     'Die Datenbank-Funktion fehlt. Bitte führe die SQL-Einrichtung in Supabase erneut aus.',
+  PGRST204:
+    'Die Datenbank-Einrichtung für Profilbilder fehlt. Bitte führe die SQL-Einrichtung in Supabase erneut aus.',
   PGRST205:
     'Die Datenbank-Tabellen fehlen. Bitte führe die SQL-Einrichtung in Supabase erneut aus.',
   '42P01': 'Die Datenbank-Tabellen fehlen. Bitte führe die SQL-Einrichtung in Supabase erneut aus.',
+  '42703':
+    'Die Datenbank-Einrichtung für Profilbilder fehlt. Bitte führe die SQL-Einrichtung in Supabase erneut aus.',
   '42883': 'Die Datenbank-Funktion fehlt. Bitte führe die SQL-Einrichtung in Supabase erneut aus.',
 };
 
@@ -53,6 +57,7 @@ const RPC_MESSAGES = new Set([
   'Dieser Squad ist voll.',
   'Keine Berechtigung für diesen Squad.',
   'Ungültige Standortdaten.',
+  'Ungültiger Avatar-Pfad.',
 ]);
 
 const GENERIC_DE = 'Etwas ist schiefgelaufen. Bitte versuche es erneut.';
@@ -96,6 +101,20 @@ const EN_MESSAGES: Record<string, string> = {
   'Dieser Squad ist voll.': 'This squad is full.',
   'Keine Berechtigung für diesen Squad.': 'No permission for this squad.',
   'Ungültige Standortdaten.': 'Invalid location data.',
+  'Ungültiger Avatar-Pfad.': 'Invalid avatar path.',
+  'Die Datenbank-Einrichtung für Profilbilder fehlt. Bitte führe die SQL-Einrichtung in Supabase erneut aus.':
+    'The database setup for profile pictures is missing. Run the SQL setup in Supabase again.',
+  'Bitte wähle eine Bilddatei aus.': 'Please choose an image file.',
+  'Das Bild ist zu groß. Bitte wähle ein Foto unter 25 MB.':
+    'The image is too large. Please choose a photo under 25 MB.',
+  'Das Bild konnte nicht gelesen werden. Bitte wähle ein Foto (JPG, PNG oder WebP).':
+    'The image could not be read. Please choose a photo (JPG, PNG or WebP).',
+  'Der Bilderspeicher ist noch nicht eingerichtet. Bitte führe die SQL-Einrichtung in Supabase erneut aus.':
+    'Image storage is not set up yet. Run the SQL setup in Supabase again.',
+  'Das Bild ist zu groß.': 'The image is too large.',
+  'Dieses Bildformat wird nicht unterstützt.': 'This image format is not supported.',
+  'Keine Berechtigung für das Hochladen des Profilbilds. Bitte melde dich erneut an.':
+    'No permission to upload the profile picture. Please sign in again.',
   'Das Passwort ist falsch.': 'The password is wrong.',
   'Der Anzeigename muss zwischen 2 und 60 Zeichen lang sein.':
     'The display name must be between 2 and 60 characters long.',

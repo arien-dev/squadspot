@@ -70,6 +70,7 @@ create table if not exists public.profiles (
   display_name text not null check (char_length(display_name) between 1 and 60),
   initials text not null default '' check (char_length(initials) between 0 and 2),
   email text not null default '' check (char_length(email) <= 254),
+  avatar_path text,
   sharing_mode text not null default 'live'
     check (sharing_mode in ('live', 'paused', 'timed')),
   sharing_precision text not null default 'precise'
@@ -80,8 +81,24 @@ create table if not exists public.profiles (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint profiles_pause_consistency
-    check ((sharing_mode = 'timed') = (sharing_paused_until is not null))
+    check ((sharing_mode = 'timed') = (sharing_paused_until is not null)),
+  constraint profiles_avatar_path_check
+    check (avatar_path is null or char_length(avatar_path) between 1 and 120)
 );
+
+-- Existing databases: add the avatar column without losing data.
+alter table public.profiles add column if not exists avatar_path text;
+do $avatar_col$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'profiles_avatar_path_check'
+      and conrelid = 'public.profiles'::regclass
+  ) then
+    alter table public.profiles add constraint profiles_avatar_path_check
+      check (avatar_path is null or char_length(avatar_path) between 1 and 120);
+  end if;
+end $avatar_col$;
 
 create table if not exists public.squads (
   id text primary key check (id ~ '^[A-Z0-9]{6}$'),
@@ -175,6 +192,15 @@ begin
   end if;
   new.display_name := btrim(new.display_name);
   new.initials := public.compute_initials(new.display_name);
+  if new.avatar_path is not null then
+    new.avatar_path := btrim(new.avatar_path);
+    -- Avatars live in the public Storage bucket "avatars" below
+    -- "<own uid>/<file>". Reject paths that point at another user's folder.
+    if new.avatar_path !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.(jpg|jpeg|png|webp)$'
+       or split_part(new.avatar_path, '/', 1) <> new.id::text then
+      raise exception 'Ungültiger Avatar-Pfad.' using errcode = 'P0001';
+    end if;
+  end if;
   new.updated_at := now();
   return new;
 end;
@@ -234,11 +260,15 @@ $$;
 -- Public profile fields of the caller and everyone who shares at least one
 -- squad with them. Rows in public.profiles are only readable by their owner,
 -- so email and active_squad_ids of other members never leave the database.
-create or replace function public.get_squad_members()
+-- The return type gains avatar_path, so the function is dropped first to
+-- allow running this migration on existing databases.
+drop function if exists public.get_squad_members();
+create function public.get_squad_members()
 returns table (
   id uuid,
   display_name text,
   initials text,
+  avatar_path text,
   sharing_mode text,
   sharing_precision text,
   sharing_paused_until timestamptz,
@@ -254,6 +284,7 @@ as $$
     p.id,
     p.display_name,
     p.initials,
+    p.avatar_path,
     p.sharing_mode,
     p.sharing_precision,
     p.sharing_paused_until,
@@ -324,9 +355,67 @@ grant select on public.profiles, public.squads, public.locations to authenticate
 -- policies are scoped to authenticated, so anon always receives zero rows.
 grant select on public.profiles to anon;
 
-grant update (display_name, initials, sharing_mode, sharing_precision, sharing_paused_until)
+grant update (display_name, initials, sharing_mode, sharing_precision, sharing_paused_until, avatar_path)
   on public.profiles to authenticated;
 grant delete on public.locations to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- Storage: profile pictures
+--
+-- One public bucket "avatars" with one folder per user ("<uid>/<file>").
+-- Authenticated users may only write/delete inside their own folder; the
+-- public read URL is shared through profiles.avatar_path / get_squad_members.
+-- Skipped on databases without Supabase Storage (for example PGlite tests
+-- without a storage shim).
+-- ---------------------------------------------------------------------------
+
+do $storage_setup$
+begin
+  if to_regclass('storage.buckets') is not null and to_regclass('storage.objects') is not null then
+    insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+    values ('avatars', 'avatars', true, 2097152, array['image/jpeg', 'image/png', 'image/webp'])
+    on conflict (id) do update set
+      public = excluded.public,
+      file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+
+    drop policy if exists "squadspot_avatars_read" on storage.objects;
+    create policy "squadspot_avatars_read" on storage.objects
+      for select to authenticated
+      using (
+        bucket_id = 'avatars'
+        and (storage.foldername(name))[1] = auth.uid()::text
+      );
+
+    drop policy if exists "squadspot_avatars_insert" on storage.objects;
+    create policy "squadspot_avatars_insert" on storage.objects
+      for insert to authenticated
+      with check (
+        bucket_id = 'avatars'
+        and (storage.foldername(name))[1] = auth.uid()::text
+      );
+
+    drop policy if exists "squadspot_avatars_update" on storage.objects;
+    create policy "squadspot_avatars_update" on storage.objects
+      for update to authenticated
+      using (
+        bucket_id = 'avatars'
+        and (storage.foldername(name))[1] = auth.uid()::text
+      )
+      with check (
+        bucket_id = 'avatars'
+        and (storage.foldername(name))[1] = auth.uid()::text
+      );
+
+    drop policy if exists "squadspot_avatars_delete" on storage.objects;
+    create policy "squadspot_avatars_delete" on storage.objects
+      for delete to authenticated
+      using (
+        bucket_id = 'avatars'
+        and (storage.foldername(name))[1] = auth.uid()::text
+      );
+  end if;
+end $storage_setup$;
 
 -- ---------------------------------------------------------------------------
 -- RPC: create_squad
@@ -689,7 +778,9 @@ $$;
 --
 -- Clients re-authenticate with the password before calling this function.
 -- Leaves all squads (with owner transfer), removes the location, profile
--- and the auth user.
+-- and the auth user. Profile picture objects are removed by the client through
+-- the Storage API before this call; Supabase rejects direct SQL deletes on
+-- storage tables.
 -- ---------------------------------------------------------------------------
 
 create or replace function public.delete_my_account()

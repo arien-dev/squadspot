@@ -10,9 +10,15 @@ import {
   type Squad,
 } from '../lib/domain';
 import { errorMessage } from '../lib/errors';
-import { BrowserLocationError, shareLocationOnceFromBrowser } from '../lib/location';
+import type { MessageKey } from '../lib/i18n';
+import {
+  BrowserLocationError,
+  detectBrowserEnvironment,
+  shareLocationOnceFromBrowser,
+} from '../lib/location';
 import { usePreferences } from '../lib/preferences';
 import { createSquad, joinSquad, leaveSquad, renameSquad } from '../lib/squads';
+import { Avatar } from './Avatar';
 import { ErrorBanner, InfoBanner, Spinner } from './Feedback';
 
 interface SquadPanelProps {
@@ -351,12 +357,11 @@ export function SquadPanel({
                         onClick={() => onSelectMember(member.user.uid)}
                       >
                         <span className="avatar-wrap">
-                          <span
-                            className={`avatar${member.status === 'paused' ? ' is-muted' : ''}`}
-                            aria-hidden="true"
-                          >
-                            {member.user.initials}
-                          </span>
+                          <Avatar
+                            initials={member.user.initials}
+                            avatarPath={member.user.avatarPath}
+                            muted={member.status === 'paused'}
+                          />
                           <span className={`status-dot status-${member.status}`} aria-hidden="true" />
                         </span>
                         <span className="member-main">
@@ -403,55 +408,72 @@ export function SquadPanel({
   );
 }
 
+interface ShareErrorState {
+  message: string;
+  help?: string;
+  openDirect?: boolean;
+}
+
 /** Share the browser location once; disabled state is local to this card. */
 function ShareOnceCard({ onShared }: { onShared: () => void }) {
   const { lang, t } = usePreferences();
   const [sharing, setSharing] = useState(false);
   const [info, setInfo] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ShareErrorState | null>(null);
+  const [environment] = useState(detectBrowserEnvironment);
 
-  async function handleShare() {
+  function handleShare() {
     if (sharing) return;
     setSharing(true);
     setInfo(null);
     setError(null);
-    try {
-      const fix = await shareLocationOnceFromBrowser();
-      if (fix) {
-        setInfo(t('share.success'));
-        onShared();
-      } else {
-        setError(t('share.unavailable'));
-      }
-    } catch (cause) {
-      if (cause instanceof BrowserLocationError) {
-        switch (cause.code) {
-          case 'denied':
-            setError(t('share.denied'));
-            break;
-          case 'timeout':
-            setError(t('share.timeout'));
-            break;
-          case 'unsupported':
-            setError(t('share.unsupported'));
-            break;
-          default:
-            setError(t('share.unavailableGeo'));
+    // shareLocationOnceFromBrowser() starts navigator.geolocation synchronously,
+    // directly inside this tap/click gesture. iOS/iPadOS Safari only shows the
+    // location dialog for requests that start inside the user gesture.
+    void shareLocationOnceFromBrowser()
+      .then((fix) => {
+        if (fix) {
+          setInfo(t('share.success'));
+          onShared();
+        } else {
+          setError({ message: t('share.unavailable') });
         }
-      } else {
-        setError(errorMessage(cause, lang));
-      }
-    } finally {
-      setSharing(false);
-    }
+      })
+      .catch((cause: unknown) => {
+        if (cause instanceof BrowserLocationError) {
+          setError(describeShareError(cause, environment, t));
+        } else {
+          setError({ message: errorMessage(cause, lang) });
+        }
+      })
+      .finally(() => setSharing(false));
   }
+
+  const directUrl = typeof window !== 'undefined' ? window.location.href : '';
 
   return (
     <section className="glass share-card" aria-label={t('share.eyebrow')}>
       <div className="eyebrow">{t('share.eyebrow')}</div>
       <h3 className="card-title">{t('share.title')}</h3>
       <p className="hint">{t('share.body')}</p>
-      {error && <ErrorBanner message={error} />}
+      {environment.isEmbedded && (
+        <>
+          <p className="hint">{t('share.embeddedHint')}</p>
+          <a className="btn btn-secondary btn-block" href={directUrl} target="_blank" rel="noopener noreferrer">
+            {t('share.openDirect')}
+          </a>
+        </>
+      )}
+      {environment.isAppleMobile && environment.isStandalone && (
+        <p className="hint">{t('share.standaloneHint')}</p>
+      )}
+      {error && <ErrorBanner message={error.message} />}
+      {error?.help && <p className="hint share-help">{error.help}</p>}
+      {error?.openDirect && !environment.isEmbedded && (
+        <a className="btn btn-secondary btn-block" href={directUrl} target="_blank" rel="noopener noreferrer">
+          {t('share.openDirect')}
+        </a>
+      )}
       {info && <InfoBanner message={info} />}
       <button type="button" className="btn btn-primary btn-block" onClick={handleShare} disabled={sharing}>
         {sharing ? (
@@ -462,8 +484,41 @@ function ShareOnceCard({ onShared }: { onShared: () => void }) {
           t('share.button')
         )}
       </button>
+      {sharing && <p className="hint share-waiting">{t('share.waitingHint')}</p>}
     </section>
   );
+}
+
+function describeShareError(
+  cause: BrowserLocationError,
+  environment: ReturnType<typeof detectBrowserEnvironment>,
+  t: (key: MessageKey, vars?: Record<string, string | number>) => string,
+): ShareErrorState {
+  switch (cause.code) {
+    case 'denied':
+      return {
+        message: t('share.denied'),
+        help: environment.isAppleMobile ? t('share.iosHelp') : undefined,
+      };
+    case 'timeout':
+      return {
+        message: t('share.timeout'),
+        help: environment.isAppleMobile ? t('share.iosHelp') : undefined,
+      };
+    case 'stalled':
+      return {
+        message: t('share.stalled'),
+        help: environment.isAppleMobile ? t('share.iosHelp') : undefined,
+      };
+    case 'embedded':
+      return { message: t('share.embedded'), openDirect: true };
+    case 'insecure':
+      return { message: t('share.insecure') };
+    case 'unsupported':
+      return { message: t('share.unsupported') };
+    default:
+      return { message: t('share.unavailableGeo') };
+  }
 }
 
 function SquadForms({ onSelected }: { onSelected: (squadId: string) => void }) {

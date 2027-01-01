@@ -81,6 +81,20 @@ const de = {
   'share.unavailableGeo': 'Dein Standort ist gerade nicht verfügbar. Versuche es erneut.',
   'share.timeout': 'Die Standortermittlung hat zu lange gedauert. Versuche es erneut.',
   'share.unsupported': 'Dieser Browser unterstützt keine Standortfreigabe.',
+  'share.insecure':
+    'Die Standortfreigabe braucht eine sichere HTTPS-Verbindung. Öffne die Seite über https://… und versuche es erneut.',
+  'share.embedded':
+    'Die Seite läuft in einer eingebetteten Vorschau. Browser erlauben dort keinen Standortdialog. Öffne die Seite direkt in Safari und tippe dort erneut auf „Standort einmalig teilen“.',
+  'share.embeddedHint':
+    'Hinweis: Diese Seite ist in einer Vorschau eingebettet. Für den Standortdialog musst du sie direkt in Safari öffnen.',
+  'share.openDirect': 'In neuem Tab öffnen',
+  'share.stalled':
+    'Safari hat keinen Standortdialog angezeigt. Öffne die Seite im Safari-Browser (nicht über das Home-Screen-Symbol) oder stelle den Standort wie unten beschrieben ein und versuche es erneut.',
+  'share.iosHelp':
+    'Auf iPhone und iPad: Einstellungen → Apps → Safari → Standort → „Beim Verwenden der App“ (ältere iPadOS-Versionen: Einstellungen → Datenschutz & Sicherheit → Ortungsdienste → Safari-Websites). In Safari im Seitenmenü (⋯) → Website-Einstellungen → Standort → „Erlauben“. Tippe danach erneut auf „Standort einmalig teilen“.',
+  'share.waitingHint': 'Bestätige im Dialog deines Browsers die Standortfreigabe („Erlauben“).',
+  'share.standaloneHint':
+    'Du nutzt die Seite als Home-Screen-App. Falls kein Standortdialog erscheint, öffne die Adresse direkt in Safari.',
   'share.failed': 'Teilen hat nicht geklappt. Bitte versuche es erneut.',
   'share.browserBy': 'Einmalig im Browser geteilt von {name}',
 
@@ -192,6 +206,15 @@ const de = {
   'settings.deleteNeedPassword': 'Bitte gib dein Passwort ein.',
   'settings.saved': 'Gespeichert.',
   'settings.nameErr': 'Der Anzeigename muss zwischen 2 und 60 Zeichen lang sein.',
+  'settings.avatarLabel': 'Profilbild',
+  'settings.avatarHint':
+    'Wähle ein Foto von deinem Gerät oder nimm ein neues auf. Es wird quadratisch zugeschnitten und für deinen Squad angezeigt.',
+  'settings.avatarChoose': 'Foto auswählen',
+  'settings.avatarChange': 'Foto ändern',
+  'settings.avatarRemove': 'Profilbild entfernen',
+  'settings.avatarWorking': 'Wird hochgeladen…',
+  'settings.avatarSaved': 'Profilbild gespeichert.',
+  'settings.avatarRemoved': 'Profilbild entfernt.',
 
   'legal.imprint': 'Impressum',
   'legal.privacy': 'Datenschutz',
@@ -281,6 +304,20 @@ const en: Record<MessageKey, string> = {
   'share.unavailableGeo': 'Your location is not available right now. Try again.',
   'share.timeout': 'Finding your location took too long. Try again.',
   'share.unsupported': 'This browser does not support location sharing.',
+  'share.insecure':
+    'Location sharing needs a secure HTTPS connection. Open the page via https://… and try again.',
+  'share.embedded':
+    'This page is running in an embedded preview. Browsers do not allow the location dialog there. Open the page directly in Safari and tap “Share location once” again.',
+  'share.embeddedHint':
+    'Note: this page is embedded in a preview. To get the location dialog, open it directly in Safari.',
+  'share.openDirect': 'Open in new tab',
+  'share.stalled':
+    'Safari did not show a location dialog. Open the page in the Safari browser (not from the home screen) or set location access as described below and try again.',
+  'share.iosHelp':
+    'On iPhone and iPad: Settings → Apps → Safari → Location → “While Using the App” (older iPadOS versions: Settings → Privacy & Security → Location Services → Safari Websites). In Safari open the page menu (⋯) → Website Settings → Location → “Allow”. Then tap “Share location once” again.',
+  'share.waitingHint': 'Confirm the location request (“Allow”) in your browser dialog.',
+  'share.standaloneHint':
+    'You are using the page as a home screen app. If no location dialog appears, open the address directly in Safari.',
   'share.failed': 'Sharing did not work. Please try again.',
   'share.browserBy': 'Shared once in the browser by {name}',
 
@@ -390,6 +427,15 @@ const en: Record<MessageKey, string> = {
   'settings.deleteNeedPassword': 'Please enter your password.',
   'settings.saved': 'Saved.',
   'settings.nameErr': 'The display name must be between 2 and 60 characters long.',
+  'settings.avatarLabel': 'Profile picture',
+  'settings.avatarHint':
+    'Choose a photo from your device or take a new one. It is cropped to a square and shown to your squad.',
+  'settings.avatarChoose': 'Choose photo',
+  'settings.avatarChange': 'Change photo',
+  'settings.avatarRemove': 'Remove picture',
+  'settings.avatarWorking': 'Uploading…',
+  'settings.avatarSaved': 'Profile picture saved.',
+  'settings.avatarRemoved': 'Profile picture removed.',
 
   'legal.imprint': 'Imprint',
   'legal.privacy': 'Privacy',

@@ -68,7 +68,7 @@ Du landest im Projekt-Dashboard. Die Adresse in Safari sieht etwa so aus:
 
 ## Schritt 2: Datenbank, Regeln und Funktionen anlegen
 
-Die gesamte Logik steckt in einer einzigen SQL-Datei: Tabellen, Trigger, Row-Level-Security-Regeln, RPC-Funktionen und die Realtime-Publikation.
+Die gesamte Logik steckt in einer einzigen SQL-Datei: Tabellen, Trigger, Row-Level-Security-Regeln, RPC-Funktionen, die Realtime-Publikation und der öffentliche Storage-Bucket `avatars` für Profilbilder (max. 2 MB, JPEG/PNG/WebP) mit seinen Zugriffsregeln.
 
 1. Öffne auf dem iPad/iPhone die Datei auf GitHub:
    `https://github.com/arien-dev/squadspot/blob/main/shared/supabase/migrations/0001_init.sql`
@@ -80,9 +80,9 @@ Die gesamte Logik steckt in einer einzigen SQL-Datei: Tabellen, Trigger, Row-Lev
 
 Erwartetes Ergebnis: **„Success. No rows returned“**.
 
-Kontrolle: Links unter **Table Editor** sollten jetzt die Tabellen `profiles`, `squads` und `locations` erscheinen.
+Kontrolle: Links unter **Table Editor** sollten jetzt die Tabellen `profiles`, `squads` und `locations` erscheinen; unter **Storage** der öffentliche Bucket `avatars`.
 
-> Die Migration ist wiederholbar. Du kannst sie jederzeit erneut ausführen, ohne Daten zu verlieren. Wenn beim ersten Lauf etwas fehlschlägt (z. B. weil du nur einen Teil eingefügt hast), kopiere die Datei erneut vollständig und führe sie noch einmal aus.
+> Die Migration ist wiederholbar. Du kannst sie jederzeit erneut ausführen, ohne Daten zu verlieren. Wenn beim ersten Lauf etwas fehlschlägt (z. B. weil du nur einen Teil eingefügt hast), kopiere die Datei erneut vollständig und führe sie noch einmal aus. Bei einem bestehenden Projekt ergänzt ein erneuter Lauf unter anderem `profiles.avatar_path`, den Storage-Bucket `avatars` mit Zugriffsregeln sowie die RPC `publish_web_location`.
 
 ### Optional: abgelaufene Standorte automatisch löschen (pg_cron)
 
@@ -262,6 +262,8 @@ Die iOS-App wird in der CI ohne Signierung gebaut. Der Workflow **iOS IPA** (`io
 | „Mit Google fortfahren“ meldet „provider is not enabled“ oder „redirect_uri_mismatch“ | Google-Provider in Supabase (Authentication → Sign In / Providers → Google) fehlt oder die Redirect URI in der Google Console lautet nicht `https://<projektcode>.supabase.co/auth/v1/callback`. Beides laut Schritt 3 eintragen. |
 | Google-Anmeldung in der iOS-App kehrt nicht zurück | `squadspot://login-callback` in Supabase unter **Authentication → URL Configuration → Redirect URLs** ergänzen und die App neu bauen. |
 | Nach dem Update fehlt im Browser die Funktion „Standort einmalig teilen“ bzw. „Einmalig im Browser geteilt von …“ | Die SQL-Migration wurde noch nicht erneut ausgeführt. `shared/supabase/migrations/0001_init.sql` komplett im SQL Editor ausführen (sie ergänzt die Spalte `source` und die RPC `publish_web_location`). |
+| Profilbild lässt sich nicht hochladen („Bucket not found“ oder „not allowed“) | Die Migration wurde noch nicht erneut ausgeführt oder der Storage-Bucket fehlt. `shared/supabase/migrations/0001_init.sql` komplett im SQL Editor ausführen; unter **Storage** muss danach der öffentliche Bucket `avatars` (max. 2 MB, JPEG/PNG/WebP) erscheinen. Erlaubt sind nur Bilder im eigenen Ordner `<uid>/`; die Web-App verkleinert sie vorher auf 256 px JPEG. |
+| Safari auf iPad/iPhone zeigt beim Teilen keinen Standortdialog | Seite direkt in Safari öffnen (nicht in einer eingebetteten Vorschau und nicht über das Home-Screen-Symbol). In iOS/iPadOS unter **Einstellungen → Apps → Safari → Standort** „Beim Verwenden der App“ wählen (ältere Versionen: **Einstellungen → Datenschutz & Sicherheit → Ortungsdienste → Safari-Websites**), in Safari im Seitenmenü (⋯) **Website-Einstellungen → Standort → Erlauben**, danach erneut „Standort einmalig teilen“ tippen. Die Seite muss per HTTPS geladen sein. |
 | `npm run build` in Cloudflare scheitert an Typen | `NODE_VERSION=22` und Root `apps/web` prüfen; neuere Web-Änderungen brauchen Node 22. |
 | Web lädt, aber Anmeldung sagt „Der Link ist ungültig oder abgelaufen“ | Der Reset-Link wurde schon benutzt oder ist abgelaufen. Neuen Link anfordern. |
 | Projekt pausiert (Dashboard zeigt „Paused“) | **Restore project** im Dashboard tippen (kostenlos), danach Keep-Alive-Workflow einmal manuell starten. |
@@ -273,13 +275,14 @@ Die iOS-App wird in der CI ohne Signierung gebaut. Der Workflow **iOS IPA** (`io
 
 ## Testprotokoll
 
-- [ ] Migration im SQL Editor: „Success. No rows returned“; Tabellen `profiles`, `squads`, `locations` vorhanden.
+- [ ] Migration im SQL Editor: „Success. No rows returned“; Tabellen `profiles`, `squads`, `locations` und Storage-Bucket `avatars` (öffentlich) vorhanden.
 - [ ] Cloudflare Pages: erster Build grün, Web-App unter `https://<projektname>.pages.dev/` per HTTPS erreichbar, nach Reload bleibt die Sitzung erhalten.
 - [ ] Cloudflare Pages: Variable testweise ändern → „Retry deployment“ → neue Werte sind in der Web-App aktiv.
 - [ ] Registrierung in der Web-App legt sofort eine Sitzung an und zeigt die Karte.
 - [ ] Zweites Konto tritt per Code bei; beide sehen sich in der Mitgliederliste.
 - [ ] Konto A lädt in der Android-App einen Standort hoch → Konto B sieht den Pin in App und Web; Konto A pausiert → Pin verschwindet.
-- [ ] Web: „Mit Google fortfahren“ funktioniert; Sprachumschalter DE/EN und Design-Umschalter Hell/Dunkel/System wirken und bleiben nach Reload erhalten; `/impressum` und `/datenschutz` laden auch direkt; Einstellungen: Anzeigename ändern und Konto löschen; „Standort einmalig teilen“ teilt einmalig im Browser (Hinweis „Einmalig im Browser geteilt von …“).
+- [ ] Web: „Mit Google fortfahren“ funktioniert; Sprachumschalter DE/EN und Design-Umschalter Hell/Dunkel/System wirken und bleiben nach Reload erhalten; `/impressum` und `/datenschutz` laden auch direkt; Einstellungen: Anzeigename ändern, Profilbild hochladen (erscheint in Kopfzeile, Mitgliederliste und Karten-Pin), Profilbild entfernen (Initialen erscheinen wieder) und Konto löschen; „Standort einmalig teilen“ teilt einmalig im Browser (Hinweis „Einmalig im Browser geteilt von …“).
+- [ ] Safari auf iPad/iPhone (HTTPS): Tippen auf „Standort einmalig teilen“ öffnet den Systemdialog „Standort teilen?“; Ablehnen zeigt die Fehlermeldung mit iOS-/iPadOS-Anleitung. In einer eingebetteten Vorschau erscheint der Hinweis mit „In neuem Tab öffnen“ statt eines stummen Fehlschlags.
 - [ ] Squad verlassen (letztes Mitglied) → Squad verschwindet; Konto löschen (App) → Anmeldung schlägt danach fehl.
 - [ ] Passwort-Reset-Mail öffnet die Web-App mit „Neues Passwort“ (eigenes SMTP bzw. Team-Adresse vorausgesetzt).
 - [ ] Fremdes Konto ohne gemeinsamen Squad sieht keine Profile, Squads oder Standorte (in der Web-Konsole oder per App-Test nicht sichtbar).

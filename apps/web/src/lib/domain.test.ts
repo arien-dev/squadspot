@@ -27,6 +27,7 @@ function user(overrides: Partial<UserProfile> = {}): UserProfile {
     uid: 'u1',
     displayName: 'Arien Tschemeris',
     initials: 'AT',
+    avatarPath: null,
     email: 'arien@example.com',
     sharingMode: 'live',
     sharingPrecision: 'precise',
@@ -204,6 +205,7 @@ describe('Supabase row mapping', () => {
     const profile = mapUser('u1', {
       id: 'u1',
       display_name: 'Arien Tschemeris',
+      avatar_path: 'u1/11111111-2222-4333-8444-555555555555.jpg',
       active_squad_ids: ['ABC123'],
       created_at: '2026-12-31T10:00:00.000+00:00',
       updated_at: '2026-12-31T10:00:05+00:00',
@@ -213,6 +215,7 @@ describe('Supabase row mapping', () => {
     expect(profile.uid).toBe('u1');
     expect(profile.displayName).toBe('Arien Tschemeris');
     expect(profile.initials).toBe('AT');
+    expect(profile.avatarPath).toBe('u1/11111111-2222-4333-8444-555555555555.jpg');
     expect(profile.sharingMode).toBe('timed');
     expect(profile.sharingPausedUntil).toBe(Date.parse('2026-12-31T12:00:00+00:00'));
     expect(profile.createdAt).toBe(Date.parse('2026-12-31T10:00:00.000+00:00'));

@@ -1,6 +1,7 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { useEffect, useRef } from 'react';
+import { avatarPublicUrl } from '../lib/avatars';
 import { formatRelativeTime, type MemberSnapshot } from '../lib/domain';
 import { usePreferences } from '../lib/preferences';
 
@@ -38,6 +39,17 @@ function buildPinIcon(member: MemberSnapshot, selected: boolean): L.DivIcon {
   initials.className = 'squad-pin-initials';
   initials.textContent = member.user.initials || '?';
   bubble.appendChild(initials);
+  const avatarUrl = avatarPublicUrl(member.user.avatarPath);
+  if (avatarUrl) {
+    const image = document.createElement('img');
+    image.className = 'squad-pin-image';
+    image.alt = '';
+    image.decoding = 'async';
+    // Replace the decorative fallback initials only once the photo loaded.
+    image.addEventListener('load', () => initials.remove());
+    image.src = avatarUrl;
+    bubble.appendChild(image);
+  }
 
   const dot = document.createElement('span');
   dot.className = 'squad-pin-dot';

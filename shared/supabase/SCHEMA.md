@@ -2,7 +2,8 @@
 
 This is the single backend contract for Android, iOS and Web. The backend is a
 Supabase project (free plan, no credit card): Postgres, Auth (email/password),
-Realtime and RPCs. There is **no Firebase** anywhere.
+Realtime, Storage (profile pictures in the public `avatars` bucket) and RPCs.
+There is **no Firebase** anywhere.
 
 The SQL that implements everything below lives in
 [`migrations/0001_init.sql`](migrations/0001_init.sql) and is tested locally with
@@ -17,6 +18,7 @@ PGlite in [`tests/run-tests.mjs`](tests/run-tests.mjs).
 | `id` | uuid | Equal to `auth.users.id`. |
 | `display_name` | text | 1–60 characters. |
 | `initials` | text | 0–2 uppercase letters. Always recomputed by the server from `display_name` on update. |
+| `avatar_path` | text \| null | Own Storage object path `<uid>/<uuid>.(jpg\|jpeg\|png\|webp)`; validated by the `profiles_before_update` trigger. `null` = show initials. |
 | `email` | text | Copied from the auth user on sign-up. Read-only for clients. |
 | `sharing_mode` | text | `live` \| `paused` \| `timed`. |
 | `sharing_precision` | text | `precise` \| `coarse`. |
@@ -29,9 +31,9 @@ The display name comes from `signUp(..., options.data.display_name)`; the email
 local part is the fallback. Clients never insert or delete profiles directly.
 A profile row is readable only by its owner (`id = auth.uid()`), and Realtime
 sends `profiles` changes only to the owner. Squad-mates read the public fields
-(`id`, `display_name`, `initials`, `sharing_mode`, `sharing_precision`,
-`sharing_paused_until`, `created_at`, `updated_at`) through the
-`get_squad_members` RPC; `email` and `active_squad_ids` (with other squads'
+(`id`, `display_name`, `initials`, `avatar_path`, `sharing_mode`,
+`sharing_precision`, `sharing_paused_until`, `created_at`, `updated_at`) through
+the `get_squad_members` RPC; `email` and `active_squad_ids` (with other squads'
 invite codes) never leave the database for other members.
 
 ### `squads`
@@ -68,6 +70,30 @@ Writes go through `publish_location` (upsert, sets `source = 'app'`), `publish_w
 There is no direct insert/update grant. `expires_at` is also cleaned up by an
 optional `pg_cron` job; RLS hides expired rows even without it.
 
+### Storage: `avatars` bucket (profile pictures)
+
+The migration creates a **public** Supabase Storage bucket named `avatars`
+(2 MiB limit, MIME types `image/jpeg`, `image/png`, `image/webp`). Object keys
+are `<uid>/<uuid>.<ext>`; the folder must be the owner's uid.
+
+- **Read:** public URLs (`/storage/v1/object/public/avatars/<avatar_path>`).
+  The uuid in the filename makes the URL unguessable, but the file is readable
+  by anyone who has the URL. The `SELECT` policy for `authenticated` matches
+  only the own uid folder, so clients can list their own uploads but cannot
+  enumerate other users' avatar objects.
+- **Insert / update / delete:** allowed only for objects whose first folder is
+  `auth.uid()::text` (`(storage.foldername(name))[1] = auth.uid()::text`).
+- **Profile link:** the `profiles_before_update` trigger accepts only paths in
+  the caller's own uid folder with filename
+  `[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.(jpg|jpeg|png|webp)`; anything else raises
+  `Ungültiger Avatar-Pfad.`.
+- **Cleanup:** the web client removes replaced/removed objects through the
+  Storage API (best effort) and removes the current avatar before deleting the
+  account. `delete_my_account()` does not touch `storage.objects`: current
+  Supabase projects reject direct SQL deletes on Storage tables with a
+  statement-level trigger. An account deleted only in a native app keeps a
+  previously web-uploaded avatar object; remove it in the Supabase dashboard.
+
 ## RPCs (call with named parameters)
 
 | RPC | Parameters | Returns | Notes / errors (German `message`) |
@@ -78,8 +104,8 @@ optional `pg_cron` job; RLS hides expired rows even without it.
 | `rename_squad` | `p_squad_id` text, `p_name` text | squad row | Any member. Error: `Keine Berechtigung für diesen Squad.` |
 | `publish_location` | `p_lat`, `p_lng`, `p_accuracy_meters`, `p_speed_mps`, `p_heading`, `p_battery_level`, `p_is_charging` | set of location rows | **Returns an array**: one row when published, an empty array when sharing is paused, a timer is running, or the user has no squad (the old row is deleted in that case). Error: `Ungültige Standortdaten.` |
 | `publish_web_location` | `p_lat`, `p_lng`, `p_accuracy_meters` (default 0) | set of location rows | One-time share from the browser. Same checks as `publish_location`, then sets `source = 'web'`, `updated_at = now()` and `expires_at = now() + 1 hour`. Returns `[]` when sharing is paused or the user has no squad. |
-| `delete_my_account` | none | void | Removes all memberships (with owner transfer), location, profile and auth user. The client verifies the password first with `signInWithPassword` (re-authentication). |
-| `get_squad_members` | none | rows of public profile fields | Caller plus everyone who shares at least one squad. Columns: `id`, `display_name`, `initials`, `sharing_mode`, `sharing_precision`, `sharing_paused_until`, `created_at`, `updated_at` — never `email` or `active_squad_ids`. |
+| `delete_my_account` | none | void | Removes all memberships (with owner transfer), location, profile and auth user. Profile picture objects are removed by the web client via the Storage API before this call (direct SQL deletes on `storage.objects` are rejected by Supabase). The client verifies the password first with `signInWithPassword` (re-authentication). |
+| `get_squad_members` | none | rows of public profile fields | Caller plus everyone who shares at least one squad. Columns: `id`, `display_name`, `initials`, `avatar_path`, `sharing_mode`, `sharing_precision`, `sharing_paused_until`, `created_at`, `updated_at` — never `email` or `active_squad_ids`. |
 
 All RPCs require a signed-in user; calling them anonymously is denied by
 Postgres privileges. Common error message: `Du bist nicht angemeldet.`.
@@ -98,8 +124,10 @@ Postgres privileges. Common error message: `Du bist nicht angemeldet.`.
   reader.
 
 Columns without an update grant (`email`, `active_squad_ids`, `created_at`,
-`id`) cannot be changed by clients. `initials` and `updated_at` are always
-recomputed by a trigger.
+`id`) cannot be changed by clients. `authenticated` may update `display_name`,
+`sharing_mode`, `sharing_precision`, `sharing_paused_until` and `avatar_path`;
+`avatar_path` is validated by the trigger to point into the caller's own uid
+folder. `initials` and `updated_at` are always recomputed by a trigger.
 
 ## Auth flows (Supabase Auth, email/password)
 
@@ -172,8 +200,11 @@ recomputed by a trigger.
    RLS returns only rows the user may see; members whose location is
    missing/paused simply have `null`.
 5. Map rows to the existing client models:
-   - Profile: `id → uid`, `display_name → displayName`, `sharing_mode → sharingMode`,
-     etc. There are **no** `fcmTokens` anymore.
+   - Profile: `id → uid`, `display_name → displayName`, `avatar_path → avatarPath`,
+     `sharing_mode → sharingMode`, etc. There are **no** `fcmTokens` anymore.
+     Build the profile picture URL with the SDK's public-URL helper for the
+     `avatars` bucket; when `avatar_path` is null or the image fails to load,
+     show the initials.
    - Squad: `id → squadId`, `id → inviteCode`, `name`, `owner_uid → ownerUid`,
      `member_uids → memberUids`, `created_at → createdAt`.
    - Location: column names camelCased (`accuracy_meters → accuracyMeters`,
@@ -215,7 +246,12 @@ The web app (`apps/web`) reads profiles, squads and locations. It calls
 `publish_web_location` (one-time browser share only, never `publish_location`)
 and `delete_my_account`. It asks for the browser location only when the user
 presses "Standort einmalig teilen" / "Share location once". Display name
-updates go directly to the own `profiles` row (`display_name`). The web app
-also has a language switcher (DE/EN), a theme switcher (system/light/dark),
+updates and profile picture changes go directly to the own `profiles` row
+(`display_name`, `avatar_path`). The web app uploads profile pictures to the
+`avatars` bucket under its own uid folder (`<uid>/<uuid>.jpg`), deletes the
+previous object when the picture is replaced or removed (and before account
+deletion), and passes
+`avatar_path` to the `avatars` public-URL helper for display. The web app also
+has a language switcher (DE/EN), a theme switcher (system/light/dark),
 settings and the legal pages `/impressum` and `/datenschutz` (alias
 `/datenschutz/impressum`).
