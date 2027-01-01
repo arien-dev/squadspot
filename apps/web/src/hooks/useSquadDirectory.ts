@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   mapLocation,
   mapSquad,
@@ -18,6 +18,8 @@ export interface SquadDirectoryState {
   memberUsers: Record<string, UserProfile | undefined>;
   memberLocations: Record<string, LocationFix | null | undefined>;
   now: number;
+  /** Triggers an immediate reload (for example after sharing or renaming). */
+  refresh: () => void;
 }
 
 const TICK_MS = 30_000;
@@ -49,6 +51,7 @@ export function useSquadDirectory(uid: string): SquadDirectoryState {
   const [memberLocations, setMemberLocations] = useState<
     Record<string, LocationFix | null | undefined>
   >({});
+  const reloadRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), TICK_MS);
@@ -76,6 +79,7 @@ export function useSquadDirectory(uid: string): SquadDirectoryState {
         void load();
       }, delay);
     };
+    reloadRef.current = () => scheduleReload(0);
 
     async function load(): Promise<void> {
       if (cancelled) return;
@@ -206,11 +210,14 @@ export function useSquadDirectory(uid: string): SquadDirectoryState {
 
     return () => {
       cancelled = true;
+      reloadRef.current = () => {};
       if (reloadTimer !== null) window.clearTimeout(reloadTimer);
       window.clearInterval(fallback);
       void supabase.removeChannel(channel);
     };
   }, [uid]);
+
+  const refresh = useCallback(() => reloadRef.current(), []);
 
   const squads = useMemo(() => {
     return Object.values(squadsById).sort((left, right) =>
@@ -226,5 +233,6 @@ export function useSquadDirectory(uid: string): SquadDirectoryState {
     memberUsers,
     memberLocations,
     now,
+    refresh,
   };
 }

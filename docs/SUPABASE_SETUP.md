@@ -104,6 +104,20 @@ Wenn du das überspringst, funktioniert die App trotzdem; alte Zeilen bleiben da
    - **Confirm email** ausschalten. Wichtig: Sonst bekommt die App nach der Registrierung keine Sitzung und zeigt einen Hinweis.
    - Speichern.
 
+### Optional: „Mit Google fortfahren“ einrichten
+
+Die Web-App hat auf der Anmelde- und Registrierungsseite einen Knopf **„Mit Google fortfahren“**. Damit er funktioniert, brauchst du einmalig einen Google-OAuth-Client (kostenlos):
+
+1. Öffne `https://console.cloud.google.com` und lege ein Projekt an (oder wähle ein vorhandenes).
+2. Unter **APIs & Services → OAuth consent screen** den Bildschirm ausfüllen (Nutzertyp „Extern“, App-Name `SquadSpot`, Support-E-Mail; als Testnutzer deine eigene Adresse eintragen).
+3. Unter **APIs & Services → Credentials → Create Credentials → OAuth client ID** den Typ **Web application** wählen.
+4. Bei **Authorized redirect URIs** diese Adresse eintragen (genau deinen Projekt-Code aus dem Supabase-Dashboard einsetzen):
+   `https://<projektcode>.supabase.co/auth/v1/callback`
+   (Den Projektcode siehst du in der Supabase-Adresse `https://supabase.com/dashboard/project/<projektcode>`.)
+5. Client-ID und Client-Secret kopieren.
+6. Im Supabase-Dashboard **Authentication → Sign In / Providers → Google** einschalten, Client-ID und Secret eintragen, speichern.
+7. Die **Redirect URL** der Web-App ist schon über **Schritt 5c** (`https://<projektname>.pages.dev/**`) erlaubt. Google-Konten ohne Passwort können sich danach ohne Passwort anmelden; ihr Anzeigename kommt aus dem Google-Namen, ist aber in den Einstellungen änderbar.
+
 > Die **URL Configuration** (Site URL und Redirect URLs) trägst du in **Schritt 5c** ein, sobald deine Cloudflare-Adresse feststeht.
 
 ### E-Mail-Versand für Passwort-Reset (SMTP)
@@ -230,7 +244,7 @@ Die iOS-App wird in der CI ohne Signierung gebaut (nur als Kompilierprüfung). U
   - iOS: Werte in `SupabaseConfig.swift` eintragen.
   - SQL-Tests: `cd shared/supabase/tests && npm ci && npm test`.
 - **Sicherheit:** Die Row-Level-Security-Regeln sind in der Migration fest verdrahtet. Ändere sie nicht in der Supabase-Oberfläche, ohne die Regeln im Repository anzupassen. Der Publishable/anon key ist öffentlich; der service_role-Key bzw. `sb_secret_...`-Key bleibt geheim.
-- **Grenzen:** Remote-Push (FCM/APNs) ist absichtlich nicht enthalten. Android zeigt lokale Hinweise, solange der Standort-Service läuft; iOS zeigt lokale Hinweise nur bei geöffneter App. Widgets funktionieren ohne Push. Standort teilen geht nur in den nativen Apps, nie im Browser.
+- **Grenzen:** Remote-Push (FCM/APNs) ist absichtlich nicht enthalten. Android zeigt lokale Hinweise, solange der Standort-Service läuft; iOS zeigt lokale Hinweise nur bei geöffneter App. Widgets funktionieren ohne Push. Laufendes Live-Teilen geht nur in den nativen Apps; im Browser lässt sich der Standort einmalig teilen (1 Stunde sichtbar).
 
 ## Fehlerbehebung
 
@@ -244,6 +258,9 @@ Die iOS-App wird in der CI ohne Signierung gebaut (nur als Kompilierprüfung). U
 | „Diese E-Mail-Adresse wird bereits verwendet.“ | Konto existiert schon. Anmelden oder anderes Konto verwenden. |
 | „Keine Berechtigung …“ oder Datenbankfehler | Migration wurde nicht (vollständig) ausgeführt. SQL-Datei komplett kopieren und erneut im SQL Editor ausführen. |
 | Passwort-Reset-Mail kommt nicht an („Email address not authorized“) | Der eingebaute Test-Mailversand liefert nur an Team-Adressen des Supabase-Projekts. Unter **Authentication → SMTP Settings** eigenen SMTP-Versand (z. B. Brevo/Resend) eintragen; sonst Rate-Limit/Spam prüfen. |
+| „Mit Google fortfahren“ meldet „provider is not enabled“ oder „redirect_uri_mismatch“ | Google-Provider in Supabase (Authentication → Sign In / Providers → Google) fehlt oder die Redirect URI in der Google Console lautet nicht `https://<projektcode>.supabase.co/auth/v1/callback`. Beides laut Schritt 3 eintragen. |
+| Nach dem Update fehlt im Browser die Funktion „Standort einmalig teilen“ bzw. „Einmalig im Browser geteilt von …“ | Die SQL-Migration wurde noch nicht erneut ausgeführt. `shared/supabase/migrations/0001_init.sql` komplett im SQL Editor ausführen (sie ergänzt die Spalte `source` und die RPC `publish_web_location`). |
+| `npm run build` in Cloudflare scheitert an Typen | `NODE_VERSION=22` und Root `apps/web` prüfen; neuere Web-Änderungen brauchen Node 22. |
 | Web lädt, aber Anmeldung sagt „Der Link ist ungültig oder abgelaufen“ | Der Reset-Link wurde schon benutzt oder ist abgelaufen. Neuen Link anfordern. |
 | Projekt pausiert (Dashboard zeigt „Paused“) | **Restore project** im Dashboard tippen (kostenlos), danach Keep-Alive-Workflow einmal manuell starten. |
 | Android-App: „Keine Netzwerkverbindung“ / Fehler bei Anmeldung | APK wurde ohne Supabase-Variablen gebaut (Platzhalter). Variablen anlegen, **Android CI** erneut starten, neues APK installieren. |
@@ -260,6 +277,7 @@ Die iOS-App wird in der CI ohne Signierung gebaut (nur als Kompilierprüfung). U
 - [ ] Registrierung in der Web-App legt sofort eine Sitzung an und zeigt die Karte.
 - [ ] Zweites Konto tritt per Code bei; beide sehen sich in der Mitgliederliste.
 - [ ] Konto A lädt in der Android-App einen Standort hoch → Konto B sieht den Pin in App und Web; Konto A pausiert → Pin verschwindet.
+- [ ] Web: „Mit Google fortfahren“ funktioniert; Sprachumschalter DE/EN und Design-Umschalter Hell/Dunkel/System wirken und bleiben nach Reload erhalten; `/impressum` und `/datenschutz` laden auch direkt; Einstellungen: Anzeigename ändern und Konto löschen; „Standort einmalig teilen“ teilt einmalig im Browser (Hinweis „Einmalig im Browser geteilt von …“).
 - [ ] Squad verlassen (letztes Mitglied) → Squad verschwindet; Konto löschen (App) → Anmeldung schlägt danach fehl.
 - [ ] Passwort-Reset-Mail öffnet die Web-App mit „Neues Passwort“ (eigenes SMTP bzw. Team-Adresse vorausgesetzt).
 - [ ] Fremdes Konto ohne gemeinsamen Squad sieht keine Profile, Squads oder Standorte (in der Web-Konsole oder per App-Test nicht sichtbar).

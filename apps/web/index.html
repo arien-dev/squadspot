@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de">
+<html lang="de" data-theme="system">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -11,6 +11,21 @@
       content="SquadSpot Web: Melde dich an, sieh den Live-Standort deines Squads und erstelle oder tritt einem Squad bei."
     />
     <title>SquadSpot — Web</title>
+    <script>
+      // Apply the stored theme and language before first paint (no flash).
+      (function () {
+        try {
+          var theme = localStorage.getItem('squadspot.theme');
+          if (theme === 'light' || theme === 'dark' || theme === 'system') {
+            document.documentElement.dataset.theme = theme;
+            document.documentElement.style.colorScheme =
+              theme === 'system' ? 'light dark' : theme;
+          }
+          var lang = localStorage.getItem('squadspot.lang');
+          if (lang === 'de' || lang === 'en') document.documentElement.lang = lang;
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

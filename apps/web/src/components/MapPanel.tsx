@@ -1,7 +1,8 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { useEffect, useRef } from 'react';
-import type { MemberSnapshot } from '../lib/domain';
+import { formatRelativeTime, type MemberSnapshot } from '../lib/domain';
+import { usePreferences } from '../lib/preferences';
 
 interface MapPanelProps {
   hasSquad: boolean;
@@ -12,6 +13,7 @@ interface MapPanelProps {
   liveCount: number;
   selectedUid: string | null;
   onSelectMember: (uid: string) => void;
+  ownWebShare: { name: string; updatedAt: number } | null;
 }
 
 const TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
@@ -25,6 +27,7 @@ function buildPinIcon(member: MemberSnapshot, selected: boolean): L.DivIcon {
     member.isSelf ? 'is-self' : '',
     selected ? 'is-selected' : '',
     member.isFresh ? 'is-fresh' : '',
+    member.location?.source === 'web' ? 'is-web' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -63,7 +66,9 @@ export function MapPanel({
   liveCount,
   selectedUid,
   onSelectMember,
+  ownWebShare,
 }: MapPanelProps) {
+  const { lang, t } = usePreferences();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markersRef = useRef<Map<string, L.Marker>>(new Map());
@@ -90,7 +95,7 @@ export function MapPanel({
       subdomains: 'abc',
       maxZoom: 19,
       attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>-Mitwirkende',
+        '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>',
     }).addTo(map);
     L.control.zoom({ position: 'topright' }).addTo(map);
     mapRef.current = map;
@@ -199,18 +204,22 @@ export function MapPanel({
   const noPositions = members.every((member) => member.position === null);
 
   return (
-    <section className="map-pane" aria-label="Karte">
+    <section className="map-pane" aria-label={t('map.aria')}>
       <div ref={containerRef} className="map-canvas" />
 
       <div className="map-overlay map-overlay-top">
         <div className="glass map-chip">
           <span className="map-chip-title">
-            {hasSquad && squadId ? (squadName || 'Squad') : 'SquadSpot'}
+            {hasSquad && squadId ? squadName || t('map.squadFallback') : 'SquadSpot'}
           </span>
           <span className="map-chip-meta">
             {hasSquad && squadId
-              ? `${memberCount} ${memberCount === 1 ? 'Mitglied' : 'Mitglieder'} · ${liveCount} live`
-              : 'Web-Ansicht'}
+              ? `${
+                  memberCount === 1
+                    ? t('squad.memberCount', { count: memberCount })
+                    : t('squad.memberCountPlural', { count: memberCount })
+                } · ${t('squad.liveCount', { count: liveCount })}`
+              : t('map.webView')}
           </span>
         </div>
       </div>
@@ -218,19 +227,22 @@ export function MapPanel({
       <div className="map-overlay map-overlay-bottom">
         <div className="glass map-note">
           <span className="status-dot status-live" aria-hidden="true" />
-          Standort teilen nur in der App
+          {ownWebShare
+            ? `${t('share.browserBy', { name: ownWebShare.name })} · ${formatRelativeTime(
+                ownWebShare.updatedAt,
+                Date.now(),
+                lang,
+              )}`
+            : t('note.mapApp')}
         </div>
       </div>
 
       {!hasSquad && (
         <div className="map-empty">
           <div className="glass map-empty-card">
-            <div className="eyebrow">KARTE</div>
-            <h2 className="card-title">Noch kein Squad.</h2>
-            <p className="hint">
-              Erstelle einen Squad oder tritt mit einem Invite-Code bei. Sobald Mitglieder in der
-              SquadSpot-App ihren Standort teilen, siehst du sie hier.
-            </p>
+            <div className="eyebrow">{t('map.eyebrow')}</div>
+            <h2 className="card-title">{t('map.emptyTitle')}</h2>
+            <p className="hint">{t('map.emptyHint')}</p>
           </div>
         </div>
       )}
@@ -238,12 +250,9 @@ export function MapPanel({
       {hasSquad && noPositions && (
         <div className="map-empty">
           <div className="glass map-empty-card">
-            <div className="eyebrow">KARTE</div>
-            <h2 className="card-title">Noch keine Standorte sichtbar.</h2>
-            <p className="hint">
-              Sobald Mitglieder in der SquadSpot-App ihren Standort teilen, erscheinen sie hier.
-              Pausierte Mitglieder werden nicht angezeigt.
-            </p>
+            <div className="eyebrow">{t('map.eyebrow')}</div>
+            <h2 className="card-title">{t('map.emptyLocationsTitle')}</h2>
+            <p className="hint">{t('map.emptyLocationsHint')}</p>
           </div>
         </div>
       )}

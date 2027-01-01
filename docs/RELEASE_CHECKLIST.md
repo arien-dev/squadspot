@@ -110,8 +110,11 @@ Diese Checkliste führt von einem frischen Supabase-Projekt zu einer veröffentl
 - [ ] Registrierung (Anzeigename, E-Mail, Passwort ≥ 8 Zeichen), Anmeldung, Passwort-Reset („Neues Passwort“-Formular) und Abmeldung; deutsche Fehlermeldungen bei falschen Zugangsdaten, bereits verwendeter E-Mail und fehlenden Regeln.
 - [ ] Squad erstellen → Invite-Code kopieren; in der App mit zweitem Konto beitreten → Web zeigt das Mitglied mit Live-Pin, Distanz, Akku und Status; Squad-Umschalter bei mehreren Squads.
 - [ ] Pausiert das Mitglied in der App, verschwindet der Pin und der Status zeigt „Pausiert“; nach Fortsetzen erscheint der Pin wieder.
-- [ ] Die Web-App fragt nie nach dem Standort und schreibt keine Standort-Zeilen; Hinweis „Standort teilen nur in der App“ ist sichtbar.
-- [ ] Heller/dunkler Modus (Systemeinstellung), Desktop und schmales Fenster/Smartphone (Karte oben, Panel darunter), Tastaturbedienung der Formulare und Mitgliederzeilen.
+- [ ] Browser fragt erst nach Klick auf „Standort einmalig teilen“ nach dem Standort; danach erscheint „Einmalig im Browser geteilt von …“ in der Mitgliederliste und der Standort ist 1 Stunde sichtbar (danach ausgeblendet).
+- [ ] Einstellungen: Anzeigename ändern, Konto löschen (E-Mail-Konto mit Passwort, Google-Konto mit Bestätigung), „Made with <3 by arien-dev“ sichtbar; Squad umbenennen und verlassen funktioniert.
+- [ ] Sprachumschalter DE/EN übersetzt die ganze Oberfläche (inkl. `/impressum`, `/datenschutz`); Design-Umschalter System/Hell/Dunkel ändert die Seite sofort und bleibt nach Reload erhalten; `/impressum` und `/datenschutz` laden auch direkt (Deep Link).
+- [ ] „Mit Google fortfahren“ leitet zu Google und legt bei Erfolg ein Konto mit Anzeigename (Google-Name) an.
+- [ ] Heller/dunkler Modus, Desktop und schmales Fenster/Smartphone (Karte oben, Panel darunter), Tastaturbedienung der Formulare und Mitgliederzeilen.
 - [ ] Seite neu laden: Sitzung bleibt erhalten; abgelaufene/ungültige Konfiguration zeigt eine verständliche Meldung.
 - [ ] Cloudflare-Pages-Deploy unter `https://<projektname>.pages.dev/` (HTTPS, absolute Assets) und Kartenkacheln von OpenStreetMap inklusive Attribution sichtbar; fehlende Supabase-Variablen zeigen die Einrichtungsseite, nach Ergänzen und „Retry deployment“ die Anmeldeseite.
 

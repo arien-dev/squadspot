@@ -1,3 +1,5 @@
+import type { Lang } from './i18n';
+
 /** Error with a message that is shown to the user as-is (German). */
 export class UserFacingError extends Error {
   constructor(message: string) {
@@ -53,6 +55,68 @@ const RPC_MESSAGES = new Set([
   'Ungültige Standortdaten.',
 ]);
 
+const GENERIC_DE = 'Etwas ist schiefgelaufen. Bitte versuche es erneut.';
+const GENERIC_EN = 'Something went wrong. Please try again.';
+
+/** English versions of every German message the app can show. */
+const EN_MESSAGES: Record<string, string> = {
+  'E-Mail oder Passwort ist falsch.': 'Email or password is wrong.',
+  'Diese E-Mail-Adresse wird bereits verwendet.': 'This email address is already in use.',
+  'Das Passwort ist zu schwach. Nutze mindestens 8 Zeichen.':
+    'The password is too weak. Use at least 8 characters.',
+  'Zu viele Versuche. Bitte warte einen Moment.': 'Too many attempts. Please wait a moment.',
+  'Die E-Mail-Adresse ist ungültig.': 'The email address is not valid.',
+  'Bitte bestätige zuerst deine E-Mail-Adresse.': 'Please confirm your email address first.',
+  'Die Registrierung ist in Supabase nicht aktiviert.': 'Sign-up is not enabled in Supabase.',
+  'E-Mail-Anmeldung ist in Supabase nicht aktiviert. Aktiviere sie unter Authentication → Sign In / Providers → Email.':
+    'Email sign-in is not enabled in Supabase. Enable it under Authentication → Sign In / Providers → Email.',
+  'Der Link ist ungültig oder abgelaufen. Bitte fordere eine neue E-Mail an.':
+    'The link is invalid or expired. Please request a new email.',
+  'Der Link ist ungültig oder abgelaufen. Fordere auf der Anmeldeseite eine neue E-Mail an.':
+    'The link is invalid or expired. Request a new email on the sign-in page.',
+  'Bitte melde dich erneut an.': 'Please sign in again.',
+  'Das neue Passwort muss sich vom alten unterscheiden.':
+    'The new password must differ from the old one.',
+  'Dieses Konto wurde gesperrt.': 'This account has been blocked.',
+  'Keine Berechtigung. Prüfe Squad-Mitgliedschaft und Invite-Code.':
+    'No permission. Check squad membership and invite code.',
+  'Die Datenbank-Funktion fehlt. Bitte führe die SQL-Einrichtung in Supabase erneut aus.':
+    'The database function is missing. Run the SQL setup in Supabase again.',
+  'Die Datenbank-Tabellen fehlen. Bitte führe die SQL-Einrichtung in Supabase erneut aus.':
+    'The database tables are missing. Run the SQL setup in Supabase again.',
+  'Du bist nicht angemeldet.': 'You are not signed in.',
+  'Der Squad-Name muss zwischen 1 und 60 Zeichen lang sein.':
+    'The squad name must be between 1 and 60 characters long.',
+  'Dein Profil konnte nicht geladen werden.': 'Your profile could not be loaded.',
+  'Du bist bereits in zu vielen Squads.': 'You are already in too many squads.',
+  'Squad konnte nicht erstellt werden.': 'The squad could not be created.',
+  'Der Invite-Code besteht aus genau 6 Zeichen (A–Z, 0–9).':
+    'The invite code has exactly 6 characters (A–Z, 0–9).',
+  'Kein Squad mit diesem Code gefunden.': 'No squad found with this code.',
+  'Dieser Squad ist voll.': 'This squad is full.',
+  'Keine Berechtigung für diesen Squad.': 'No permission for this squad.',
+  'Ungültige Standortdaten.': 'Invalid location data.',
+  'Das Passwort ist falsch.': 'The password is wrong.',
+  'Der Anzeigename muss zwischen 2 und 60 Zeichen lang sein.':
+    'The display name must be between 2 and 60 characters long.',
+  'Das Passwort braucht mindestens 8 Zeichen.': 'The password needs at least 8 characters.',
+  'Konto erstellt. Bestätige die E-Mail-Adresse oder deaktiviere die E-Mail-Bestätigung in Supabase.':
+    'Account created. Confirm the email address or turn off email confirmation in Supabase.',
+  'Keine Netzwerkverbindung. Bitte versuche es erneut.':
+    'No network connection. Please try again.',
+  'Die Supabase-Konfiguration ist ungültig. Prüfe VITE_SUPABASE_URL und VITE_SUPABASE_ANON_KEY.':
+    'The Supabase configuration is invalid. Check VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.',
+  'Dein Profil konnte nicht geladen werden. Bitte melde dich neu an.':
+    'Your profile could not be loaded. Please sign in again.',
+  [GENERIC_DE]: GENERIC_EN,
+};
+
+/** Translates a known German app message to English; other text stays as-is. */
+export function localizeMessage(message: string, lang: Lang): string {
+  if (lang === 'de') return message;
+  return EN_MESSAGES[message] ?? message;
+}
+
 function fieldsOf(error: unknown): {
   code: string;
   message: string;
@@ -71,8 +135,7 @@ function fieldsOf(error: unknown): {
   return { code, message, status, name, lower: message.toLowerCase() };
 }
 
-/** Maps Supabase Auth/PostgREST errors and validation errors to German messages. */
-export function errorMessage(error: unknown): string {
+function germanErrorMessage(error: unknown): string {
   if (error instanceof UserFacingError) return error.message;
   const fields = fieldsOf(error);
 
@@ -132,5 +195,15 @@ export function errorMessage(error: unknown): string {
   if (fields.lower.includes('rate limit') || fields.lower.includes('too many requests')) {
     return 'Zu viele Versuche. Bitte warte einen Moment.';
   }
-  return 'Etwas ist schiefgelaufen. Bitte versuche es erneut.';
+  return GENERIC_DE;
+}
+
+/**
+ * Maps Supabase Auth/PostgREST errors and validation errors to user messages.
+ * German by default; pass 'en' for English.
+ */
+export function errorMessage(error: unknown, lang: Lang = 'de'): string {
+  const german = germanErrorMessage(error);
+  if (lang === 'de') return german;
+  return EN_MESSAGES[german] ?? GENERIC_EN;
 }

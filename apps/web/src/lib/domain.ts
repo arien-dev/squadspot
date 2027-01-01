@@ -3,7 +3,10 @@
  * implementations and the Supabase contract in shared/supabase/SCHEMA.md.
  */
 
+import { translate, type Lang } from './i18n';
+
 export type SharingMode = 'live' | 'paused' | 'timed';
+export type LocationSource = 'app' | 'web';
 export type SharingPrecision = 'precise' | 'coarse';
 export type MemberStatus = 'live' | 'stale' | 'paused';
 
@@ -43,6 +46,8 @@ export interface LocationFix {
   updatedAt: number;
   expiresAt: number;
   squadIds: string[];
+  /** 'web' when the location was shared once from the browser. */
+  source: LocationSource;
 }
 
 export interface MemberSnapshot {
@@ -159,34 +164,35 @@ export function distanceMeters(
   return 2 * EARTH_RADIUS_METERS * Math.asin(Math.sqrt(clamped));
 }
 
-export function formatRelativeTime(timestampMs: number | null, now: number): string {
-  if (timestampMs === null || timestampMs <= 0) return 'keine Daten';
+export function formatRelativeTime(timestampMs: number | null, now: number, lang: Lang = 'de'): string {
+  if (timestampMs === null || timestampMs <= 0) return translate(lang, 'time.none');
   const minutes = Math.floor(Math.max(0, now - timestampMs) / 60_000);
-  if (minutes < 1) return 'gerade eben';
-  if (minutes < 60) return `vor ${minutes} Min.`;
-  if (minutes < 24 * 60) return `vor ${Math.floor(minutes / 60)} Std.`;
-  return `vor ${Math.floor(minutes / (24 * 60))} T.`;
+  if (minutes < 1) return translate(lang, 'time.now');
+  if (minutes < 60) return translate(lang, 'time.minutes', { count: minutes });
+  if (minutes < 24 * 60) return translate(lang, 'time.hours', { count: Math.floor(minutes / 60) });
+  return translate(lang, 'time.days', { count: Math.floor(minutes / (24 * 60)) });
 }
 
-export function formatDistance(meters: number | null): string {
+export function formatDistance(meters: number | null, lang: Lang = 'de'): string {
   if (meters === null) return '–';
   if (meters < 1000) return `${Math.round(meters)} m`;
-  return `${(meters / 1000).toFixed(1).replace('.', ',')} km`;
+  const km = (meters / 1000).toFixed(1);
+  return `${lang === 'en' ? km : km.replace('.', ',')} km`;
 }
 
-export function formatBattery(level: number | null, isCharging: boolean): string {
+export function formatBattery(level: number | null, isCharging: boolean, lang: Lang = 'de'): string {
   if (level === null) return '–';
-  return isCharging ? `${level} % · lädt` : `${level} %`;
+  return isCharging ? translate(lang, 'battery.charging', { level }) : `${level} %`;
 }
 
-export function statusLabel(status: MemberStatus): string {
+export function statusLabel(status: MemberStatus, lang: Lang = 'de'): string {
   switch (status) {
     case 'live':
-      return 'Live';
+      return translate(lang, 'status.live');
     case 'stale':
-      return 'Alt';
+      return translate(lang, 'status.stale');
     case 'paused':
-      return 'Pausiert';
+      return translate(lang, 'status.paused');
   }
 }
 
@@ -272,6 +278,7 @@ export function mapLocation(uid: string, data: Data): LocationFix {
     updatedAt: millis(data?.updated_at) ?? 0,
     expiresAt: millis(data?.expires_at) ?? 0,
     squadIds: stringList(data?.squad_ids),
+    source: data?.source === 'web' ? 'web' : 'app',
   };
 }
 

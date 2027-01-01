@@ -2,7 +2,7 @@
 
 Dieses Dokument beschreibt, welche Daten SquadSpot verarbeitet, wofür sie gebraucht werden, wie lange sie bleiben und wie Nutzer die Verarbeitung beenden. Es ist eine technische und produktbezogene Grundlage, keine Rechtsberatung; Datenschutzerklärung und Store-Angaben müssen vor Veröffentlichung anwaltlich bzw. rechtlich geprüft werden.
 
-Das Backend ist ein **Supabase**-Projekt (Free-Tarif): Postgres-Datenbank, Supabase Auth (E-Mail/Passwort) und Supabase Realtime. Die Web-App wird als statische Seite über **Cloudflare Pages** ausgeliefert. Es gibt kein Firebase, kein FCM und keine Cloud Functions.
+Das Backend ist ein **Supabase**-Projekt (Free-Tarif): Postgres-Datenbank, Supabase Auth (E-Mail/Passwort und optional Google OAuth) und Supabase Realtime. Die Web-App wird als statische Seite über **Cloudflare Pages** ausgeliefert. Es gibt kein Firebase, kein FCM und keine Cloud Functions.
 
 ## Welche Daten werden verarbeitet?
 
@@ -11,7 +11,8 @@ Das Backend ist ein **Supabase**-Projekt (Free-Tarif): Postgres-Datenbank, Supab
 | UID, E-Mail, Anzeigename, Initialen | Anmeldung, Identität im Squad | `profiles` (Supabase Auth speichert E-Mail und Passwort-Hash) | Eigenes Konto (inkl. E-Mail); Mitglieder gemeinsamer Squads sehen über `get_squad_members` nur Anzeigename und Initialen, niemals die E-Mail |
 | Sharing-Modus, Timer-Ende, Präzision, aktive Squad-IDs | Steuerung der Sichtbarkeit und Genauigkeit | `profiles` | Eigenes Konto; Mitglieder gemeinsamer Squads sehen über `get_squad_members` Sharing-Modus, Timer-Ende und Präzision; die Squad-IDs (Invite-Codes anderer Squads) sieht nur das eigene Konto und die RPCs |
 | Squad-Name, Owner, Mitgliederliste, Invite-Code | Gruppenverwaltung | `squads` (ID = Invite-Code) | Nur Mitglieder des Squads; Außenstehende sehen keine Squad-Zeilen |
-| Standort (Lat/Lng, Genauigkeit, Geschwindigkeit, Richtung) | Live-Karte und Widget | `locations` | Mitglieder gemeinsamer Squads, nur solange aktiv geteilt wird und `expires_at` nicht abgelaufen ist |
+| Standort (Lat/Lng, Genauigkeit, Geschwindigkeit, Richtung, `source` app/web) | Live-Karte und Widget; einmalige Browser-Teilen-Funktion | `locations` | Mitglieder gemeinsamer Squads, nur solange aktiv geteilt wird und `expires_at` nicht abgelaufen ist (App: 24 h, Browser-Einmalteilung: 1 h) |
+| Google-Anmeldung (E-Mail, Name, Profil-ID von Google) | Anmeldung ohne Passwort (optional) | Supabase Auth | Nur das eigene Konto; Google erhält die Anfrage zur Anmeldung |
 | Akkustand, Ladezustand | Einordnung der Aktualität | `locations` | Mitglieder gemeinsamer Squads, nur solange aktiv geteilt wird |
 | Widget-Snapshot | Anzeige auf Home-/Lock-Screen | lokal (DataStore bzw. App Group) | Nur auf dem eigenen Gerät |
 | Web-Sitzung (Supabase-Auth-Token) | Anmeldung in der Web-App | Browser-Speicher (`localStorage`) | Nur auf dem eigenen Gerät |
@@ -65,11 +66,11 @@ Hinweise:
 
 ### Web (`apps/web`)
 
-- Die Web-App fordert **keine** Standortberechtigung an und nutzt keine Geolocation-API. Sie schreibt keine Standort-Zeilen und keine Push-Tokens. Sie liest nur Profile, Squads und Standorte, die die Row-Level-Security-Regeln für das angemeldete Konto freigeben.
-- Anmeldung und Sitzung laufen über `@supabase/supabase-js` (E-Mail/Passwort); die Sitzung wird im Browser (`localStorage`) gespeichert, bis der Nutzer sich abmeldet.
+- Die Web-App fragt nur dann nach dem Standort, wenn der Nutzer ausdrücklich **„Standort einmalig teilen“** anklickt. Dann wird einmalig `navigator.geolocation.getCurrentPosition` aufgerufen und die Position über `publish_web_location` gespeichert (`source = 'web'`, Ablauf nach 1 Stunde, kein laufendes Tracking). Ohne Klick nutzt die Web-App keine Geolocation-API.
+- Anmeldung und Sitzung laufen über `@supabase/supabase-js` (E-Mail/Passwort oder Google OAuth); die Sitzung wird im Browser (`localStorage`) gespeichert, bis der Nutzer sich abmeldet. Sprache und Design werden ebenfalls in `localStorage` gespeichert.
 - Die Karte lädt Kacheln von OpenStreetMap (`tile.openstreetmap.org`). Dabei wird die IP-Adresse des Browsers an die OpenStreetMap Foundation übertragen; es werden keine Squad- oder Standortdaten in die Kachel-URLs geschrieben. Die Web-App wird über Cloudflare Pages ausgeliefert.
-- Die Web-App kann Squads erstellen und per Invite-Code beitreten (RPCs), aber keine Squads verlassen, umbenennen oder Konten löschen.
-- Zum Teilen des eigenen Standorts müssen Nutzer die Android- oder iOS-App verwenden.
+- Die Web-App kann Squads erstellen, beitreten, umbenennen und verlassen, den Anzeigenamen ändern, das Konto löschen und einmalig den Browser-Standort teilen. Push-Tokens gibt es nicht.
+- Für laufendes Live-Teilen brauchen Nutzer weiterhin die Android- oder iOS-App.
 
 ## Sichtbarkeit und Aufbewahrung
 

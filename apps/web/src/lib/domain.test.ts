@@ -53,6 +53,7 @@ function location(overrides: Partial<LocationFix> = {}): LocationFix {
     updatedAt: NOW - 30_000,
     expiresAt: NOW + 24 * 60 * 60 * 1000,
     squadIds: ['ABC123'],
+    source: 'app',
     ...overrides,
   };
 }
@@ -254,6 +255,10 @@ describe('Supabase row mapping', () => {
     expect(fix.speedMps).toBeNull();
     expect(fix.sharingMode).toBe('timed');
     expect(fix.squadIds).toEqual(['ABC123']);
+    expect(fix.source).toBe('app');
+
+    const webShare = mapLocation('u2', { lat: 1, lng: 2, source: 'web' });
+    expect(webShare.source).toBe('web');
   });
 
   it('falls back on unsafe values and missing timestamps', () => {
