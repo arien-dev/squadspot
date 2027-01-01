@@ -2,11 +2,15 @@ package de.ariendev.squadspot.data.remote
 
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.auth.providers.Google
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.auth.status.SessionStatus
 import io.github.jan.supabase.auth.user.UserInfo
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.isActive
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -63,6 +67,27 @@ class AuthDataSource @Inject constructor(
             this.password = password
         }
     }
+
+    /**
+     * Starts the Google OAuth flow in the browser (Supabase Auth provider
+     * "Google"). The redirect to squadspot://login-callback is handled in
+     * MainActivity. Closing the browser cancels the flow without an error.
+     */
+    suspend fun signInWithGoogle() {
+        try {
+            auth.signInWith(Google)
+        } catch (cancelled: CancellationException) {
+            // Keep a real coroutine cancellation, swallow the user cancel.
+            if (!currentCoroutineContext().isActive) throw cancelled
+        }
+    }
+
+    /** True when the account can re-authenticate with email + password. */
+    val hasEmailIdentity: Boolean
+        get() {
+            val identities = auth.currentUserOrNull()?.identities ?: return true
+            return identities.any { it.provider == "email" }
+        }
 
     /**
      * Creates an account with the display name in the user metadata; the

@@ -109,8 +109,26 @@ create table if not exists public.locations (
   sharing_mode text not null check (sharing_mode in ('live', 'paused', 'timed')),
   updated_at timestamptz not null default now(),
   expires_at timestamptz not null default now() + interval '24 hours',
-  squad_ids text[] not null default '{}' check (cardinality(squad_ids) <= 30)
+  squad_ids text[] not null default '{}' check (cardinality(squad_ids) <= 30),
+  source text not null default 'app' check (source in ('app', 'browser'))
 );
+
+-- source distinguishes the native apps ('app', live tracking) from a one-time
+-- share in the web browser ('browser'). Existing databases get the column on
+-- a re-run of this migration.
+alter table public.locations
+  add column if not exists source text not null default 'app';
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'locations_source_check'
+  ) then
+    alter table public.locations
+      add constraint locations_source_check check (source in ('app', 'browser'));
+  end if;
+end;
+$$;
 
 create index if not exists locations_expires_at_idx on public.locations (expires_at);
 
@@ -292,8 +310,10 @@ create policy locations_select on public.locations
     uid = auth.uid()
     or (
       expires_at > now()
-      and sharing_mode <> 'paused'
-      and public.can_see_location(uid)
+      and (
+        (source = 'browser' and public.shares_squad(uid))
+        or (sharing_mode <> 'paused' and public.can_see_location(uid))
+      )
     )
   );
 
@@ -604,13 +624,13 @@ begin
 
   insert into public.locations (
     uid, lat, lng, accuracy_meters, speed_mps, heading, battery_level,
-    is_charging, precision, sharing_mode, updated_at, expires_at, squad_ids
+    is_charging, precision, sharing_mode, updated_at, expires_at, squad_ids, source
   )
   values (
     v_uid, v_lat, v_lng, coalesce(p_accuracy_meters, 0), p_speed_mps, p_heading,
     coalesce(p_battery_level, 0), coalesce(p_is_charging, false),
     v_profile.sharing_precision, v_profile.sharing_mode, now(),
-    now() + interval '24 hours', v_profile.active_squad_ids
+    now() + interval '24 hours', v_profile.active_squad_ids, 'app'
   )
   on conflict (uid) do update set
     lat = excluded.lat,
@@ -624,7 +644,87 @@ begin
     sharing_mode = excluded.sharing_mode,
     updated_at = excluded.updated_at,
     expires_at = excluded.expires_at,
-    squad_ids = excluded.squad_ids
+    squad_ids = excluded.squad_ids,
+    source = excluded.source
+  returning * into v_loc;
+
+  return next v_loc;
+  return;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- RPC: publish_location_once
+--
+-- One-time location share from the web browser for users who do not have the
+-- app at hand. The row is marked source = 'browser', is visible to squad-mates
+-- for one hour and works even while the profile's live sharing is paused.
+-- ---------------------------------------------------------------------------
+
+create or replace function public.publish_location_once(
+  p_lat double precision,
+  p_lng double precision,
+  p_accuracy_meters double precision default 0
+)
+returns setof public.locations
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_profile public.profiles;
+  v_lat double precision := p_lat;
+  v_lng double precision := p_lng;
+  v_loc public.locations;
+begin
+  if v_uid is null then
+    raise exception 'Du bist nicht angemeldet.' using errcode = 'P0001';
+  end if;
+
+  select * into v_profile from public.profiles where id = v_uid;
+  if not found then
+    raise exception 'Dein Profil konnte nicht geladen werden.' using errcode = 'P0001';
+  end if;
+  if coalesce(cardinality(v_profile.active_squad_ids), 0) = 0 then
+    raise exception 'Du bist in keinem Squad.' using errcode = 'P0001';
+  end if;
+
+  if p_lat is null or p_lng is null
+     or p_lat < -90 or p_lat > 90
+     or p_lng < -180 or p_lng > 180 then
+    raise exception 'Ungültige Standortdaten.' using errcode = 'P0001';
+  end if;
+  if p_accuracy_meters is not null and (p_accuracy_meters < 0 or p_accuracy_meters > 10000) then
+    raise exception 'Ungültige Standortdaten.' using errcode = 'P0001';
+  end if;
+
+  if v_profile.sharing_precision = 'coarse' then
+    v_lat := round(v_lat::numeric, 2)::double precision;
+    v_lng := round(v_lng::numeric, 2)::double precision;
+  end if;
+
+  insert into public.locations (
+    uid, lat, lng, accuracy_meters, speed_mps, heading, battery_level,
+    is_charging, precision, sharing_mode, updated_at, expires_at, squad_ids, source
+  )
+  values (
+    v_uid, v_lat, v_lng, coalesce(p_accuracy_meters, 0), null, null,
+    0, false, v_profile.sharing_precision, 'live', now(),
+    now() + interval '1 hour', v_profile.active_squad_ids, 'browser'
+  )
+  on conflict (uid) do update set
+    lat = excluded.lat,
+    lng = excluded.lng,
+    accuracy_meters = excluded.accuracy_meters,
+    speed_mps = null,
+    heading = null,
+    precision = excluded.precision,
+    sharing_mode = 'live',
+    updated_at = excluded.updated_at,
+    expires_at = excluded.expires_at,
+    squad_ids = excluded.squad_ids,
+    source = 'browser'
   returning * into v_loc;
 
   return next v_loc;
@@ -714,6 +814,13 @@ revoke all on function public.publish_location(
 grant execute on function public.publish_location(
   double precision, double precision, double precision, double precision,
   double precision, double precision, boolean
+) to authenticated;
+
+revoke all on function public.publish_location_once(
+  double precision, double precision, double precision
+) from public, anon;
+grant execute on function public.publish_location_once(
+  double precision, double precision, double precision
 ) to authenticated;
 
 revoke all on function public.delete_my_account() from public, anon;

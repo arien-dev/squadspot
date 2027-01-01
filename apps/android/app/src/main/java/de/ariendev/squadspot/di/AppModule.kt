@@ -34,6 +34,11 @@ object AppModule {
             supabaseKey = BuildConfig.SUPABASE_ANON_KEY.trim(),
         ) {
             install(Auth) {
+                // Redirect target for OAuth ("Continue with Google"):
+                // squadspot://login-callback. Handled in MainActivity via
+                // supabase.handleDeeplink(intent).
+                scheme = "squadspot"
+                host = "login-callback"
                 sessionManager = SettingsSessionManager(
                     SharedPreferencesSettings(sessionPreferences),
                 )

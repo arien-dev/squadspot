@@ -254,6 +254,16 @@ describe('Supabase row mapping', () => {
     expect(fix.speedMps).toBeNull();
     expect(fix.sharingMode).toBe('timed');
     expect(fix.squadIds).toEqual(['ABC123']);
+    expect(fix.source).toBe('app');
+  });
+
+  it('maps browser one-time shares and localizes formatters', () => {
+    expect(mapLocation('u1', { source: 'browser' }).source).toBe('browser');
+    expect(mapLocation('u1', { source: 'weird' }).source).toBe('app');
+    expect(formatRelativeTime(NOW - 2 * 60_000, NOW, 'en')).toBe('2 min ago');
+    expect(formatDistance(1234, 'en')).toBe('1.2 km');
+    expect(formatDistance(1234, 'de')).toBe('1,2 km');
+    expect(formatBattery(80, true, 'en')).toBe('80 % · charging');
   });
 
   it('falls back on unsafe values and missing timestamps', () => {

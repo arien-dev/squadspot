@@ -18,6 +18,7 @@ export interface SquadDirectoryState {
   memberUsers: Record<string, UserProfile | undefined>;
   memberLocations: Record<string, LocationFix | null | undefined>;
   now: number;
+  reload: () => void;
 }
 
 const TICK_MS = 30_000;
@@ -44,6 +45,7 @@ export function useSquadDirectory(uid: string): SquadDirectoryState {
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [reloadTick, setReloadTick] = useState(0);
   const [squadsById, setSquadsById] = useState<Record<string, Squad>>({});
   const [memberUsers, setMemberUsers] = useState<Record<string, UserProfile | undefined>>({});
   const [memberLocations, setMemberLocations] = useState<
@@ -210,7 +212,7 @@ export function useSquadDirectory(uid: string): SquadDirectoryState {
       window.clearInterval(fallback);
       void supabase.removeChannel(channel);
     };
-  }, [uid]);
+  }, [uid, reloadTick]);
 
   const squads = useMemo(() => {
     return Object.values(squadsById).sort((left, right) =>
@@ -226,5 +228,6 @@ export function useSquadDirectory(uid: string): SquadDirectoryState {
     memberUsers,
     memberLocations,
     now,
+    reload: () => setReloadTick((tick) => tick + 1),
   };
 }

@@ -42,6 +42,25 @@ android {
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${supabaseAnonKey.replace("\"", "\\\"")}\"")
     }
 
+    // Optional release signing. The release workflow decodes a keystore from
+    // repository secrets into a file and sets SQUADSPOT_KEYSTORE_FILE,
+    // SQUADSPOT_KEYSTORE_PASSWORD, SQUADSPOT_KEY_ALIAS and SQUADSPOT_KEY_PASSWORD.
+    // Without a keystore the release APK is signed with the debug key so it
+    // can still be installed from GitHub Releases for testing.
+    val releaseKeystoreFile = providers.environmentVariable("SQUADSPOT_KEYSTORE_FILE").orNull
+        ?.takeIf { it.isNotBlank() && rootProject.file(it).exists() }
+
+    signingConfigs {
+        if (releaseKeystoreFile != null) {
+            create("release") {
+                storeFile = rootProject.file(releaseKeystoreFile)
+                storePassword = providers.environmentVariable("SQUADSPOT_KEYSTORE_PASSWORD").orNull.orEmpty()
+                keyAlias = providers.environmentVariable("SQUADSPOT_KEY_ALIAS").orNull.orEmpty()
+                keyPassword = providers.environmentVariable("SQUADSPOT_KEY_PASSWORD").orNull.orEmpty()
+            }
+        }
+    }
+
     buildTypes {
         debug {
             isMinifyEnabled = false
@@ -53,6 +72,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 

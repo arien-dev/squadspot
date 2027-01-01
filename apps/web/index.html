@@ -4,13 +4,31 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="theme-color" content="#F7F7F5" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0A0A0A" media="(prefers-color-scheme: dark)" />
-    <meta
-      name="description"
-      content="SquadSpot Web: Melde dich an, sieh den Live-Standort deines Squads und erstelle oder tritt einem Squad bei."
-    />
+    <meta name="theme-color" content="#F7F7F5" />
     <title>SquadSpot — Web</title>
+    <script>
+      // Apply the stored theme before the first paint to avoid a flash.
+      (function () {
+        try {
+          var stored = localStorage.getItem('squadspot-theme');
+          var theme =
+            stored === 'light' || stored === 'dark'
+              ? stored
+              : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light';
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.style.colorScheme = theme;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', theme === 'dark' ? '#0A0A0A' : '#F7F7F5');
+          var lang = localStorage.getItem('squadspot-lang');
+          if (lang !== 'de' && lang !== 'en') {
+            lang = (navigator.language || 'de').toLowerCase().indexOf('de') === 0 ? 'de' : 'en';
+          }
+          document.documentElement.lang = lang;
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

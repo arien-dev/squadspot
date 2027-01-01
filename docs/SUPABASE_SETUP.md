@@ -106,6 +106,17 @@ Wenn du das überspringst, funktioniert die App trotzdem; alte Zeilen bleiben da
 
 > Die **URL Configuration** (Site URL und Redirect URLs) trägst du in **Schritt 5c** ein, sobald deine Cloudflare-Adresse feststeht.
 
+### Optional: „Mit Google anmelden“ aktivieren
+
+Die Web-App und die Android-App haben einen Button **Mit Google anmelden** (Supabase Auth Provider `google`). Ohne Einrichtung zeigen sie eine verständliche Fehlermeldung; E-Mail/Passwort funktioniert weiter.
+
+1. In der [Google Cloud Console](https://console.cloud.google.com/apis/credentials) ein Projekt wählen (oder anlegen) und **Create credentials → OAuth client ID → Web application** auswählen (kostenlos, keine Kreditkarte).
+2. Unter **Authorized redirect URIs** eintragen: `https://<projekt-id>.supabase.co/auth/v1/callback` (die Callback-URL steht auch im Supabase-Dashboard bei den Google-Einstellungen).
+3. Client-ID und Client-Secret kopieren.
+4. Im Supabase-Dashboard **Authentication → Sign In / Providers → Google**: Anbieter aktivieren, Client-ID und Secret eintragen, speichern.
+5. In **Authentication → URL Configuration** unter **Redirect URLs** zusätzlich `squadspot://login-callback` eintragen (Rückweg in die Android-App). Die Web-Adresse (`https://<projektname>.pages.dev/**`) steht bereits aus Schritt 5c.
+6. Nach der Aktivierung in Android Studio bzw. in der CI neu bauen. Das Google-Zeichen muss in der OAuth-Zustimmung eigene Angaben enthalten; für einen Freundeskreis reicht der Testmodus mit eingetragenen Testkonten.
+
 ### E-Mail-Versand für Passwort-Reset (SMTP)
 
 Supabase' eingebauter Test-Mailversand verschickt E-Mails **nur an Adressen von Mitgliedern deines Supabase-Projekts** (also an dich selbst). An Freunde oder andere Nutzer wird der Versand mit „Email address not authorized“ abgelehnt. Damit „Passwort vergessen?“ für alle funktioniert, brauchst du einen eigenen SMTP-Versand – auch das geht kostenlos und nur im Browser:
@@ -183,6 +194,7 @@ Wichtig:
 3. **Redirect URLs:** nacheinander hinzufügen:
    - `https://<projektname>.pages.dev/**`
    - `http://localhost:3000/**` (nur nötig, wenn du die Web-App später lokal startest)
+   - `squadspot://login-callback` (Rückweg für „Mit Google anmelden“ in der Android-App)
 4. Speichern.
 
 Wozu das gut ist: Der Link in der „Passwort vergessen“-E-Mail öffnet die Web-App auf Cloudflare. Dort erscheint dann das Formular **„Neues Passwort“**. Die Android- und iOS-App nutzen dieselbe Seite zum Zurücksetzen. Wenn du später eine eigene Domain an Cloudflare hängst, trage sie hier zusätzlich ein und setze die Site URL auf die neue Adresse.

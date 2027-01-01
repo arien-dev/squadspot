@@ -47,6 +47,10 @@ class SettingsViewModel @Inject constructor(
     private val widgetRefresher: WidgetRefresher,
 ) : ViewModel() {
 
+    /** Google-only accounts have no password for re-authentication. */
+    val requiresPassword: Boolean
+        get() = auth.hasEmailIdentity
+
     val profile: StateFlow<UserProfile?> = auth.authStateFlow()
         .flatMapLatest { uid ->
             if (uid == null) flowOf(null) else squadRepository.profileFlow(uid)
@@ -92,7 +96,7 @@ class SettingsViewModel @Inject constructor(
 
     fun deleteAccount(password: String) {
         if (_uiState.value.isDeleting) return
-        if (password.isEmpty()) {
+        if (requiresPassword && password.isEmpty()) {
             _uiState.update { it.copy(error = "Bitte gib dein Passwort ein.") }
             return
         }

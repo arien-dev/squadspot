@@ -343,7 +343,44 @@ equal('delete_my_account: last owner removes the squad', (await one('select coun
 equal('delete_my_account: owner auth user removed', (await one('select count(*)::int as c from auth.users where id = $1', [U.hugo])).c, 0);
 
 // ---------------------------------------------------------------------------
-// 9. Migration is idempotent
+// 9. One-time browser share (publish_location_once)
+// ---------------------------------------------------------------------------
+const JUNO = '00000000-0000-4000-8000-000000000010';
+const KAI = '00000000-0000-4000-8000-000000000011';
+const LENA = '00000000-0000-4000-8000-000000000012';
+for (const [id, email, displayName] of [
+  [JUNO, 'juno@example.com', 'Juno J'],
+  [KAI, 'kai@example.com', 'Kai K'],
+  [LENA, 'lena@example.com', 'Lena L'],
+]) {
+  await db.query(
+    `insert into auth.users (id, email, raw_user_meta_data) values ($1, $2, $3::jsonb)`,
+    [id, email, JSON.stringify({ display_name: displayName })],
+  );
+}
+const browserSquad = await asUser(JUNO, () => one(`select * from public.create_squad('Browser Squad')`));
+await asUser(KAI, () => q(`select * from public.join_squad($1)`, [browserSquad.id]));
+// Kai pauses live sharing and sets coarse precision before the browser share.
+await asUser(KAI, () => q(`update public.profiles set sharing_mode = 'paused', sharing_paused_until = null, sharing_precision = 'coarse' where id = $1`, [KAI]));
+
+await expectError('publish_location_once: anon denied', () => asAnon(() => q(`select * from public.publish_location_once(48.2, 11.6, 20)`)), 'permission denied');
+await expectError('publish_location_once: invalid latitude rejected', () => asUser(KAI, () => q(`select * from public.publish_location_once(999, 11.6, 20)`)), 'Ungültige Standortdaten');
+const onceRow = await asUser(KAI, () => one(`select * from public.publish_location_once(48.2009, 11.6009, 20)`));
+equal('publish_location_once: marked as browser share', [onceRow.source, onceRow.sharing_mode, onceRow.precision], ['browser', 'live', 'coarse']);
+equal('publish_location_once: coarse rounding applied', [onceRow.lat, onceRow.lng], [48.2, 11.6]);
+const onceHours = (new Date(onceRow.expires_at).getTime() - Date.now()) / 3_600_000;
+check('publish_location_once: expires in about one hour', onceHours > 0.9 && onceHours <= 1.1, String(onceHours));
+const seenOnce = await asUser(JUNO, () => q('select uid, source from public.locations where uid = $1', [KAI]));
+equal('locations: squad member sees paused user\'s browser share', seenOnce.map((row) => [row.uid, row.source]), [[KAI, 'browser']]);
+equal('locations: outsider sees no browser share', (await asUser(LENA, () => q('select uid from public.locations where uid = $1', [KAI]))).length, 0);
+await expectError('publish_location_once: no squad rejected', () => asUser(LENA, () => q(`select * from public.publish_location_once(48.1, 11.5, 10)`)), 'keinem Squad');
+// A regular app publish replaces the browser flag again.
+await asUser(KAI, () => q(`update public.profiles set sharing_mode = 'live', sharing_precision = 'precise' where id = $1`, [KAI]));
+const appRow = await asUser(KAI, () => one(`select * from public.publish_location(48.2009, 11.6009, 10, null, null, 70, false)`));
+equal('publish_location: resets source to app', appRow.source, 'app');
+
+// ---------------------------------------------------------------------------
+// 10. Migration is idempotent
 // ---------------------------------------------------------------------------
 await db.exec(migration);
 check('migration: can be re-run', true);

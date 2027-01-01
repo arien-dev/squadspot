@@ -1,6 +1,7 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { useEffect, useRef } from 'react';
+import { useI18n } from '../lib/i18n';
 import type { MemberSnapshot } from '../lib/domain';
 
 interface MapPanelProps {
@@ -64,6 +65,7 @@ export function MapPanel({
   selectedUid,
   onSelectMember,
 }: MapPanelProps) {
+  const { lang, t } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markersRef = useRef<Map<string, L.Marker>>(new Map());
@@ -89,8 +91,7 @@ export function MapPanel({
     L.tileLayer(TILE_URL, {
       subdomains: 'abc',
       maxZoom: 19,
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>-Mitwirkende',
+      attribution: `&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">${t('osmAttribution')}</a>`,
     }).addTo(map);
     L.control.zoom({ position: 'topright' }).addTo(map);
     mapRef.current = map;
@@ -106,6 +107,8 @@ export function MapPanel({
       mapRef.current = null;
       markers.clear();
     };
+    // The attribution language is fixed when the map is created.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -199,18 +202,18 @@ export function MapPanel({
   const noPositions = members.every((member) => member.position === null);
 
   return (
-    <section className="map-pane" aria-label="Karte">
+    <section className="map-pane" aria-label={t('mapAria')}>
       <div ref={containerRef} className="map-canvas" />
 
       <div className="map-overlay map-overlay-top">
         <div className="glass map-chip">
           <span className="map-chip-title">
-            {hasSquad && squadId ? (squadName || 'Squad') : 'SquadSpot'}
+            {hasSquad && squadId ? (squadName || t('squadFallback')) : 'SquadSpot'}
           </span>
           <span className="map-chip-meta">
             {hasSquad && squadId
-              ? `${memberCount} ${memberCount === 1 ? 'Mitglied' : 'Mitglieder'} · ${liveCount} live`
-              : 'Web-Ansicht'}
+              ? `${memberCount} ${memberCount === 1 ? t('memberOne') : t('memberMany')} · ${liveCount} ${t('liveLabel')}`
+              : t('mapWebView')}
           </span>
         </div>
       </div>
@@ -218,19 +221,16 @@ export function MapPanel({
       <div className="map-overlay map-overlay-bottom">
         <div className="glass map-note">
           <span className="status-dot status-live" aria-hidden="true" />
-          Standort teilen nur in der App
+          {t('mapNote')}
         </div>
       </div>
 
       {!hasSquad && (
         <div className="map-empty">
           <div className="glass map-empty-card">
-            <div className="eyebrow">KARTE</div>
-            <h2 className="card-title">Noch kein Squad.</h2>
-            <p className="hint">
-              Erstelle einen Squad oder tritt mit einem Invite-Code bei. Sobald Mitglieder in der
-              SquadSpot-App ihren Standort teilen, siehst du sie hier.
-            </p>
+            <div className="eyebrow">{lang === 'en' ? 'MAP' : 'KARTE'}</div>
+            <h2 className="card-title">{t('mapNoSquadTitle')}</h2>
+            <p className="hint">{t('mapNoSquadHint')}</p>
           </div>
         </div>
       )}
@@ -238,12 +238,9 @@ export function MapPanel({
       {hasSquad && noPositions && (
         <div className="map-empty">
           <div className="glass map-empty-card">
-            <div className="eyebrow">KARTE</div>
-            <h2 className="card-title">Noch keine Standorte sichtbar.</h2>
-            <p className="hint">
-              Sobald Mitglieder in der SquadSpot-App ihren Standort teilen, erscheinen sie hier.
-              Pausierte Mitglieder werden nicht angezeigt.
-            </p>
+            <div className="eyebrow">{lang === 'en' ? 'MAP' : 'KARTE'}</div>
+            <h2 className="card-title">{t('mapNoLocationsTitle')}</h2>
+            <p className="hint">{t('mapNoLocationsHint')}</p>
           </div>
         </div>
       )}

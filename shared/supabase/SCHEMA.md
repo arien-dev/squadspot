@@ -60,12 +60,19 @@ the RPCs below.
 | `precision` | text | Copied from the profile by the server. |
 | `sharing_mode` | text | Copied from the profile by the server. |
 | `updated_at` | timestamptz | Server time of the write. |
-| `expires_at` | timestamptz | Server time + 24 hours. |
+| `expires_at` | timestamptz | Server time + 24 hours (browser one-time share: + 1 hour). |
 | `squad_ids` | text[] | Copied from `profiles.active_squad_ids` by the server. |
+| `source` | text | `app` (native live tracking) \| `browser` (one-time web share). |
 
-Writes go through `publish_location` (upsert) and `delete` (own row only).
-There is no direct insert/update grant. `expires_at` is also cleaned up by an
-optional `pg_cron` job; RLS hides expired rows even without it.
+Writes go through `publish_location` (upsert, `source = 'app'`),
+`publish_location_once` (upsert, `source = 'browser'`, one hour) and `delete`
+(own row only). There is no direct insert/update grant. `expires_at` is also
+cleaned up by an optional `pg_cron` job; RLS hides expired rows even without it.
+
+A `browser` row is visible to squad-mates while `expires_at > now()` even when
+the owner's profile is paused, so an explicit one-time share always works. The
+web client labels such rows “Einmalig im Browser geteilt von … / Shared once in
+the browser by …”.
 
 ## RPCs (call with named parameters)
 
@@ -76,6 +83,7 @@ optional `pg_cron` job; RLS hides expired rows even without it.
 | `leave_squad` | `p_squad_id` text | void | Removes membership. Owner transfer goes to the alphabetically first remaining member (by uid text); the last member deletes the squad. Also removes the own location when no squad remains. |
 | `rename_squad` | `p_squad_id` text, `p_name` text | squad row | Any member. Error: `Keine Berechtigung für diesen Squad.` |
 | `publish_location` | `p_lat`, `p_lng`, `p_accuracy_meters`, `p_speed_mps`, `p_heading`, `p_battery_level`, `p_is_charging` | set of location rows | **Returns an array**: one row when published, an empty array when sharing is paused, a timer is running, or the user has no squad (the old row is deleted in that case). Error: `Ungültige Standortdaten.` |
+| `publish_location_once` | `p_lat`, `p_lng`, `p_accuracy_meters` (default 0) | set of location rows | One-time browser share. Stores `source = 'browser'`, `sharing_mode = 'live'`, `expires_at = now() + 1 hour`, rounds for `coarse` profiles and works while the profile is paused. Errors: `Ungültige Standortdaten.`, `Du bist in keinem Squad.` |
 | `delete_my_account` | none | void | Removes all memberships (with owner transfer), location, profile and auth user. The client verifies the password first with `signInWithPassword` (re-authentication). |
 | `get_squad_members` | none | rows of public profile fields | Caller plus everyone who shares at least one squad. Columns: `id`, `display_name`, `initials`, `sharing_mode`, `sharing_precision`, `sharing_paused_until`, `created_at`, `updated_at` — never `email` or `active_squad_ids`. |
 
@@ -90,10 +98,11 @@ Postgres privileges. Common error message: `Du bist nicht angemeldet.`.
 - **squads:** only rows where `auth.uid() = any(member_uids)`. Outsiders and
   anonymous users see nothing, even with the squad code. Joining works only
   through `join_squad`.
-- **locations:** own row, or a row where `expires_at > now()`, the row is not
-  marked `paused`, the owner's profile is actively sharing (`live`, or `timed`
-  with `sharing_paused_until <= now()`), and the owner shares a squad with the
-  reader.
+- **locations:** own row, or a row where `expires_at > now()` and either
+  (`source = 'browser'` and the owner shares a squad with the reader) or the
+  row is not marked `paused`, the owner's profile is actively sharing (`live`,
+  or `timed` with `sharing_paused_until <= now()`), and the owner shares a
+  squad with the reader.
 
 Columns without an update grant (`email`, `active_squad_ids`, `created_at`,
 `id`) cannot be changed by clients. `initials` and `updated_at` are always
@@ -121,6 +130,15 @@ recomputed by a trigger.
   `Der Link ist ungültig oder abgelaufen. Fordere auf der Anmeldeseite eine neue E-Mail an.`
   Supabase's built-in test mailer only delivers to project team addresses;
   real users need custom SMTP (Authentication → SMTP Settings).
+- **Google (web + Android):** `signInWithOAuth({ provider: 'google' })` on the
+  web (redirect back to the page origin), `auth.signInWith(Google)` in
+  supabase-kt on Android with `scheme = "squadspot"`, `host =
+  "login-callback"` and `supabase.handleDeeplink(intent)` in `MainActivity`.
+  The Supabase project must have the Google provider enabled and both the web
+  origin and `squadspot://login-callback` listed as redirect URLs. The
+  `auth.users` trigger creates the profile from the Google name when
+  `display_name` metadata is absent. Provider disabled →
+  `provider_disabled` message.
 - **Sign out:** `signOut()`.
 - **Session observation:** use the SDK's auth state/session stream. The user id
   is `session.user.id` (this is `uid` everywhere).
@@ -201,6 +219,8 @@ they are running:
 
 ## Web-only rules
 
-The web app (`apps/web`) reads profiles, squads and locations and never calls
-`publish_location` or writes `locations`. It never asks for geolocation. It can
-call `create_squad` and `join_squad`.
+The web app (`apps/web`) reads profiles, squads and locations. It never calls
+`publish_location` and never tracks location in the background. It can call
+`create_squad`, `join_squad`, `rename_squad`, `leave_squad`, `delete_my_account`
+and, after an explicit user tap, `publish_location_once` with the browser's
+one-time geolocation fix. It can update the own `display_name`.

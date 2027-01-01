@@ -1,13 +1,23 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { registerWithEmail, requestPasswordReset, signInWithEmail } from '../lib/auth';
+import { registerWithEmail, requestPasswordReset, signInWithEmail, signInWithGoogle } from '../lib/auth';
 import { rememberAuthError, takeAuthError } from '../lib/authFeedback';
 import { errorMessage } from '../lib/errors';
+import { useI18n } from '../lib/i18n';
+import type { Route } from '../lib/router';
 import { BrandMark } from './BrandMark';
 import { ErrorBanner, InfoBanner, Spinner } from './Feedback';
+import { LanguageSwitch, LegalFooter, ThemeToggle } from './HeaderControls';
 
 type AuthMode = 'login' | 'register';
 
-export function AuthView({ initialError }: { initialError?: string | null }) {
+export function AuthView({
+  initialError,
+  onNavigate,
+}: {
+  initialError?: string | null;
+  onNavigate: (to: Route) => void;
+}) {
+  const { lang, t } = useI18n();
   const [mode, setMode] = useState<AuthMode>('login');
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
@@ -38,6 +48,22 @@ export function AuthView({ initialError }: { initialError?: string | null }) {
     rememberAuthError(null);
   }
 
+  async function handleGoogle() {
+    if (loading) return;
+    setLoading(true);
+    setError(null);
+    setInfo(null);
+    try {
+      await signInWithGoogle();
+      // The browser leaves the page for the Google consent screen.
+    } catch (cause) {
+      if (mountedRef.current) {
+        setError(errorMessage(cause, lang));
+        setLoading(false);
+      }
+    }
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (loading) return;
@@ -46,13 +72,13 @@ export function AuthView({ initialError }: { initialError?: string | null }) {
 
     let validationError: string | null = null;
     if (!trimmedEmail || !trimmedEmail.includes('@') || !trimmedEmail.includes('.')) {
-      validationError = 'Bitte gib eine gültige E-Mail-Adresse ein.';
+      validationError = t('errInvalidEmail');
     } else if (mode === 'register' && trimmedName.length < 2) {
-      validationError = 'Der Anzeigename braucht mindestens 2 Zeichen.';
+      validationError = t('errNameMin2');
     } else if (mode === 'register' && password.length < 8) {
-      validationError = 'Das Passwort braucht mindestens 8 Zeichen.';
+      validationError = t('errPasswordMin8');
     } else if (mode === 'login' && password.length === 0) {
-      validationError = 'Bitte gib dein Passwort ein.';
+      validationError = t('errPasswordMissing');
     }
     if (validationError) {
       setError(validationError);
@@ -72,7 +98,7 @@ export function AuthView({ initialError }: { initialError?: string | null }) {
       }
       if (mountedRef.current) setLoading(false);
     } catch (cause) {
-      const message = errorMessage(cause);
+      const message = errorMessage(cause, lang);
       if (mountedRef.current) {
         setError(message);
         setLoading(false);
@@ -86,7 +112,7 @@ export function AuthView({ initialError }: { initialError?: string | null }) {
     if (loading) return;
     const trimmedEmail = email.trim();
     if (!trimmedEmail.includes('@') || !trimmedEmail.includes('.')) {
-      setError('Gib zuerst deine E-Mail-Adresse ein.');
+      setError(t('errEmailFirst'));
       setInfo(null);
       return;
     }
@@ -95,11 +121,9 @@ export function AuthView({ initialError }: { initialError?: string | null }) {
     setInfo(null);
     try {
       await requestPasswordReset(trimmedEmail);
-      if (mountedRef.current) {
-        setInfo('Wenn die Adresse existiert, ist eine Mail zum Zurücksetzen unterwegs.');
-      }
+      if (mountedRef.current) setInfo(t('infoResetSent'));
     } catch (cause) {
-      if (mountedRef.current) setError(errorMessage(cause));
+      if (mountedRef.current) setError(errorMessage(cause, lang));
     } finally {
       if (mountedRef.current) setLoading(false);
     }
@@ -108,19 +132,23 @@ export function AuthView({ initialError }: { initialError?: string | null }) {
   return (
     <main className="auth-page">
       <div className="auth-inner">
-        <BrandMark />
+        <div className="auth-top">
+          <BrandMark />
+          <div className="top-bar-actions">
+            <LanguageSwitch />
+            <ThemeToggle />
+          </div>
+        </div>
         <header className="auth-header">
           <h1 className="display">
-            Wo ist
+            {t('authHeroLine1')}
             <br />
-            dein Squad?
+            {t('authHeroLine2')}
           </h1>
-          <p className="lead">
-            Live-Standorte für deine Leute. Präzise, pausierbar und ohne Lärm.
-          </p>
+          <p className="lead">{t('authLead')}</p>
         </header>
 
-        <div className="pill-group auth-modes" role="tablist" aria-label="Anmeldemodus">
+        <div className="pill-group auth-modes" role="tablist" aria-label={t('authModesAria')}>
           <button
             type="button"
             role="tab"
@@ -129,7 +157,7 @@ export function AuthView({ initialError }: { initialError?: string | null }) {
             onClick={() => switchMode('login')}
             disabled={loading}
           >
-            Anmelden
+            {t('tabLogin')}
           </button>
           <button
             type="button"
@@ -139,99 +167,114 @@ export function AuthView({ initialError }: { initialError?: string | null }) {
             onClick={() => switchMode('register')}
             disabled={loading}
           >
-            Registrieren
+            {t('tabRegister')}
           </button>
         </div>
 
-        <form className="glass auth-card" onSubmit={handleSubmit} noValidate>
-          {mode === 'register' && (
+        <div className="glass auth-card">
+          <button
+            type="button"
+            className="btn btn-google btn-block"
+            onClick={handleGoogle}
+            disabled={loading}
+          >
+            <span className="google-mark" aria-hidden="true">
+              G
+            </span>
+            {t('googleButton')}
+          </button>
+
+          <div className="auth-divider">
+            <span>{t('authDivider')}</span>
+          </div>
+
+          <form className="auth-form" onSubmit={handleSubmit} noValidate>
+            {mode === 'register' && (
+              <label className="field">
+                <span className="field-label">{t('displayNameLabel')}</span>
+                <input
+                  type="text"
+                  name="name"
+                  autoComplete="name"
+                  placeholder={t('displayNamePlaceholder')}
+                  value={displayName}
+                  onChange={(event) => {
+                    setDisplayName(event.target.value.slice(0, 60));
+                    setError(null);
+                  }}
+                  maxLength={60}
+                  disabled={loading}
+                />
+              </label>
+            )}
+
             <label className="field">
-              <span className="field-label">Anzeigename</span>
+              <span className="field-label">{t('emailLabel')}</span>
               <input
-                type="text"
-                name="name"
-                autoComplete="name"
-                placeholder="Wie sollen dich deine Leute sehen?"
-                value={displayName}
+                type="email"
+                name="email"
+                autoComplete="email"
+                inputMode="email"
+                placeholder={t('emailPlaceholder')}
+                value={email}
                 onChange={(event) => {
-                  setDisplayName(event.target.value.slice(0, 60));
+                  setEmail(event.target.value);
                   setError(null);
                 }}
-                maxLength={60}
                 disabled={loading}
               />
             </label>
-          )}
 
-          <label className="field">
-            <span className="field-label">E-Mail</span>
-            <input
-              type="email"
-              name="email"
-              autoComplete="email"
-              inputMode="email"
-              placeholder="du@example.com"
-              value={email}
-              onChange={(event) => {
-                setEmail(event.target.value);
-                setError(null);
-              }}
-              disabled={loading}
-            />
-          </label>
-
-          <label className="field">
-            <span className="field-label">
-              {mode === 'register' ? 'Passwort (mind. 8 Zeichen)' : 'Passwort'}
-            </span>
-            <input
-              type="password"
-              name="password"
-              autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-              placeholder="••••••••"
-              value={password}
-              onChange={(event) => {
-                setPassword(event.target.value);
-                setError(null);
-              }}
-              disabled={loading}
-            />
-          </label>
-
-          {error && <ErrorBanner message={error} />}
-          {info && <InfoBanner message={info} />}
-
-          <button type="submit" className="btn btn-primary btn-block" disabled={loading}>
-            {loading ? (
-              <>
-                <Spinner /> Bitte warten…
-              </>
-            ) : mode === 'login' ? (
-              'Anmelden'
-            ) : (
-              'Konto erstellen'
-            )}
-          </button>
-
-          {mode === 'login' && (
-            <div className="auth-forgot">
-              <button
-                type="button"
-                className="text-btn"
-                onClick={handlePasswordReset}
+            <label className="field">
+              <span className="field-label">
+                {mode === 'register' ? t('passwordLabelMin') : t('passwordLabel')}
+              </span>
+              <input
+                type="password"
+                name="password"
+                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                placeholder="••••••••"
+                value={password}
+                onChange={(event) => {
+                  setPassword(event.target.value);
+                  setError(null);
+                }}
                 disabled={loading}
-              >
-                Passwort vergessen?
-              </button>
-            </div>
-          )}
-        </form>
+              />
+            </label>
 
-        <p className="auth-note">
-          Dein Standort wird nur mit deinen Squads geteilt. Pausieren stoppt das Teilen sofort.
-          Ohne Update verschwindet dein Standort nach 24 Stunden. Standort teilen geht nur in der
-          Android- und iOS-App.
-        </p>
+            {error && <ErrorBanner message={error} />}
+            {info && <InfoBanner message={info} />}
+
+            <button type="submit" className="btn btn-primary btn-block" disabled={loading}>
+              {loading ? (
+                <>
+                  <Spinner /> {t('busy')}
+                </>
+              ) : mode === 'login' ? (
+                t('submitLogin')
+              ) : (
+                t('submitRegister')
+              )}
+            </button>
+
+            {mode === 'login' && (
+              <div className="auth-forgot">
+                <button
+                  type="button"
+                  className="text-btn"
+                  onClick={handlePasswordReset}
+                  disabled={loading}
+                >
+                  {t('forgotPassword')}
+                </button>
+              </div>
+            )}
+          </form>
+        </div>
+
+        <p className="auth-note">{t('authNote')}</p>
+        <LegalFooter onNavigate={onNavigate} />
       </div>
     </main>
   );

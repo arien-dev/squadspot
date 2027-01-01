@@ -1,11 +1,14 @@
 import { useState, type FormEvent } from 'react';
 import { signOutUser, updatePassword } from '../lib/auth';
 import { errorMessage } from '../lib/errors';
+import { useI18n } from '../lib/i18n';
 import { BrandMark } from './BrandMark';
 import { ErrorBanner, Spinner } from './Feedback';
+import { LanguageSwitch, ThemeToggle } from './HeaderControls';
 
 /** Shown when the page was opened from a Supabase password reset e-mail. */
 export function ResetPasswordView({ onDone }: { onDone: () => void }) {
+  const { lang, t } = useI18n();
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
   const [loading, setLoading] = useState(false);
@@ -15,11 +18,11 @@ export function ResetPasswordView({ onDone }: { onDone: () => void }) {
     event.preventDefault();
     if (loading) return;
     if (password.length < 8) {
-      setError('Das Passwort braucht mindestens 8 Zeichen.');
+      setError(t('errPasswordMin8'));
       return;
     }
     if (password !== repeat) {
-      setError('Die Passwörter stimmen nicht überein.');
+      setError(t('errPasswordRepeat'));
       return;
     }
     setLoading(true);
@@ -29,7 +32,7 @@ export function ResetPasswordView({ onDone }: { onDone: () => void }) {
       window.history.replaceState(null, '', window.location.pathname);
       onDone();
     } catch (cause) {
-      setError(errorMessage(cause));
+      setError(errorMessage(cause, lang));
       setLoading(false);
     }
   }
@@ -49,19 +52,25 @@ export function ResetPasswordView({ onDone }: { onDone: () => void }) {
   return (
     <main className="auth-page">
       <div className="auth-inner">
-        <BrandMark />
+        <div className="auth-top">
+          <BrandMark />
+          <div className="top-bar-actions">
+            <LanguageSwitch />
+            <ThemeToggle />
+          </div>
+        </div>
         <header className="auth-header">
           <h1 className="display">
-            Neues
+            {t('resetHero1')}
             <br />
-            Passwort.
+            {t('resetHero2')}
           </h1>
-          <p className="lead">Wähle ein neues Passwort für dein SquadSpot-Konto.</p>
+          <p className="lead">{t('resetLead')}</p>
         </header>
 
         <form className="glass auth-card" onSubmit={handleSubmit} noValidate>
           <label className="field">
-            <span className="field-label">Neues Passwort (mind. 8 Zeichen)</span>
+            <span className="field-label">{t('newPasswordLabelMin')}</span>
             <input
               type="password"
               name="new-password"
@@ -77,7 +86,7 @@ export function ResetPasswordView({ onDone }: { onDone: () => void }) {
           </label>
 
           <label className="field">
-            <span className="field-label">Passwort wiederholen</span>
+            <span className="field-label">{t('repeatPasswordLabel')}</span>
             <input
               type="password"
               name="repeat-password"
@@ -97,24 +106,21 @@ export function ResetPasswordView({ onDone }: { onDone: () => void }) {
           <button type="submit" className="btn btn-primary btn-block" disabled={loading}>
             {loading ? (
               <>
-                <Spinner /> Bitte warten…
+                <Spinner /> {t('busy')}
               </>
             ) : (
-              'Passwort speichern'
+              t('resetSave')
             )}
           </button>
 
           <div className="auth-forgot">
             <button type="button" className="text-btn" onClick={handleCancel} disabled={loading}>
-              Abbrechen
+              {t('resetCancel')}
             </button>
           </div>
         </form>
 
-        <p className="auth-note">
-          Tipp: Der Link aus der E-Mail ist nur begrenzt gültig. Falls er abgelaufen ist, fordere
-          auf der Anmeldeseite einfach eine neue E-Mail an.
-        </p>
+        <p className="auth-note">{t('resetNote')}</p>
       </div>
     </main>
   );

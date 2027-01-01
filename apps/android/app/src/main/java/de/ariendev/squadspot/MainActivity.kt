@@ -11,11 +11,17 @@ import de.ariendev.squadspot.data.model.DeepLinks
 import de.ariendev.squadspot.ui.AppViewModel
 import de.ariendev.squadspot.ui.SquadSpotRoot
 import de.ariendev.squadspot.ui.theme.SquadSpotTheme
+import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.auth.handleDeeplink
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    @Inject
+    lateinit var supabase: SupabaseClient
 
     private val appViewModel: AppViewModel by viewModels()
     private val deepLinkRequests = MutableStateFlow<String?>(null)
@@ -23,6 +29,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleAuthRedirect(intent)
         handleDeepLink(intent)
         setContent {
             SquadSpotTheme {
@@ -38,7 +45,16 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleAuthRedirect(intent)
         handleDeepLink(intent)
+    }
+
+    /** Completes the Supabase OAuth login ("Mit Google anmelden"). */
+    private fun handleAuthRedirect(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "squadspot" && data.host == "login-callback") {
+            supabase.handleDeeplink(intent)
+        }
     }
 
     private fun handleDeepLink(intent: Intent?) {
