@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   mapLocation,
   mapSquad,
@@ -8,6 +8,7 @@ import {
   type UserProfile,
 } from '../lib/domain';
 import { errorMessage } from '../lib/errors';
+import { translate, type Lang } from '../lib/i18n';
 import { supabase } from '../lib/supabase';
 
 export interface SquadDirectoryState {
@@ -18,6 +19,7 @@ export interface SquadDirectoryState {
   memberUsers: Record<string, UserProfile | undefined>;
   memberLocations: Record<string, LocationFix | null | undefined>;
   now: number;
+  refresh: () => void;
 }
 
 const TICK_MS = 30_000;
@@ -39,7 +41,11 @@ function rowsOf(value: unknown): Row[] {
  * Realtime reports a change. Mirrors SquadDirectory (iOS) and
  * SquadRepository (Android).
  */
-export function useSquadDirectory(uid: string): SquadDirectoryState {
+export function useSquadDirectory(uid: string, lang: Lang = 'de'): SquadDirectoryState {
+  const langRef = useRef<Lang>(lang);
+  langRef.current = lang;
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const refresh = useCallback(() => setReloadNonce((value) => value + 1), []);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -104,7 +110,7 @@ export function useSquadDirectory(uid: string): SquadDirectoryState {
           } else {
             setProfileLoaded(true);
             setProfile(null);
-            setError('Dein Profil konnte nicht geladen werden. Bitte melde dich neu an.');
+            setError(translate(langRef.current, 'err.profileLoad'));
           }
           return;
         }
@@ -172,7 +178,7 @@ export function useSquadDirectory(uid: string): SquadDirectoryState {
       } catch (cause) {
         if (!cancelled) {
           setProfileLoaded(true);
-          setError(errorMessage(cause));
+          setError(errorMessage(cause, langRef.current));
         }
       } finally {
         reloadInFlight = false;
@@ -210,7 +216,7 @@ export function useSquadDirectory(uid: string): SquadDirectoryState {
       window.clearInterval(fallback);
       void supabase.removeChannel(channel);
     };
-  }, [uid]);
+  }, [uid, reloadNonce]);
 
   const squads = useMemo(() => {
     return Object.values(squadsById).sort((left, right) =>
@@ -226,5 +232,6 @@ export function useSquadDirectory(uid: string): SquadDirectoryState {
     memberUsers,
     memberLocations,
     now,
+    refresh,
   };
 }

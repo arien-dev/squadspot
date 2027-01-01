@@ -103,6 +103,50 @@ struct AuthView: View {
                     }
                 }
 
+                Spacer().frame(height: 16)
+                HStack(spacing: 12) {
+                    Rectangle()
+                        .fill(SquadTheme.border(scheme))
+                        .frame(height: 1)
+                    Text("oder")
+                        .font(.squadCaption)
+                        .foregroundStyle(SquadTheme.textSecondary(scheme))
+                    Rectangle()
+                        .fill(SquadTheme.border(scheme))
+                        .frame(height: 1)
+                }
+
+                Spacer().frame(height: 16)
+                Button {
+                    Task { await model.signInWithGoogle() }
+                } label: {
+                    HStack(spacing: 10) {
+                        if model.isLoading {
+                            ProgressView()
+                                .tint(SquadTheme.textPrimary(scheme))
+                                .scaleEffect(0.85)
+                        } else {
+                            Image(systemName: "globe")
+                                .font(.system(size: 16, weight: .semibold))
+                        }
+                        Text("Mit Google anmelden")
+                            .font(.squadLabel)
+                    }
+                    .foregroundStyle(SquadTheme.textPrimary(scheme))
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .padding(.horizontal, 20)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(SquadTheme.surface(scheme).opacity(scheme == .dark ? 0.35 : 0.55))
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(SquadTheme.borderStrong(scheme), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(model.isLoading)
+
                 Spacer().frame(height: 24)
                 Text("Dein Standort wird nur mit deinen Squads geteilt. Pausieren stoppt das Teilen sofort. Ohne Update verschwindet dein Standort nach 24 Stunden.")
                     .font(.squadBodyMedium)

@@ -2,7 +2,7 @@
 
 Dieses Dokument beschreibt, welche Daten SquadSpot verarbeitet, wofür sie gebraucht werden, wie lange sie bleiben und wie Nutzer die Verarbeitung beenden. Es ist eine technische und produktbezogene Grundlage, keine Rechtsberatung; Datenschutzerklärung und Store-Angaben müssen vor Veröffentlichung anwaltlich bzw. rechtlich geprüft werden.
 
-Das Backend ist ein **Supabase**-Projekt (Free-Tarif): Postgres-Datenbank, Supabase Auth (E-Mail/Passwort) und Supabase Realtime. Die Web-App wird als statische Seite über **Cloudflare Pages** ausgeliefert. Es gibt kein Firebase, kein FCM und keine Cloud Functions.
+Das Backend ist ein **Supabase**-Projekt (Free-Tarif): Postgres-Datenbank, Supabase Auth (E-Mail/Passwort und optional Google OAuth) und Supabase Realtime. Die Web-App wird als statische Seite über **Cloudflare Pages** ausgeliefert. Es gibt kein Firebase, kein FCM und keine Cloud Functions.
 
 ## Welche Daten werden verarbeitet?
 
@@ -80,7 +80,8 @@ Hinweise:
 - **Inaktivität:** Ohne Standort-Update wird ein Mitglied nach 5 Minuten als „Alt“ dargestellt; der Puls-Ring erlischt nach 2 Minuten.
 - **Verlassen eines Squads:** Der Nutzer verliert sofort den Lesezugriff auf die Mitglieder des Squads; die Mitglieder verlieren den Zugriff auf sein Profil und seinen Standort, sofern keine weitere gemeinsame Squad-ID besteht. Die RPC `leave_squad` entfernt die Squad-ID aus dem Profil und löscht den Standort, wenn kein Squad mehr übrig ist. Bleibt ein Squad übrig, wird der Standort beim nächsten Upload mit der neuen `squad_ids`-Liste geschrieben.
 - **Abmelden (Apps):** Beim Abmelden löschen Android und iOS die eigene `locations`-Zeile (best effort), damit der letzte Standort nicht bis zum Ablauf sichtbar bleibt.
-- **Konto löschen:** Passwortbestätigung (erneuter Login), `delete_my_account`: Squads verlassen (Owner-Übergabe oder Löschung), Standort, Profil und Auth-Konto löschen. Der Vorgang ist nicht umkehrbar.
+- **Konto löschen:** In den Apps Passwortbestätigung (erneuter Login), in der Web-App Bestätigung durch Eingabe von `LÖSCHEN`/`DELETE` (damit auch Google-Konten ohne Passwort löschen können); danach `delete_my_account`: Squads verlassen (Owner-Übergabe oder Löschung), Standort, Profil und Auth-Konto löschen. Der Vorgang ist nicht umkehrbar.
+- **Einmaliges Teilen im Browser:** Die Web-App fragt nur nach Klick auf „Standort einmalig teilen“ über die Browser-Standortabfrage nach der Position und sendet einen einzelnen Fix über `share_location_once` (Flag `shared_once = true`). Es gibt kein automatisches Update und kein Hintergrund-Tracking im Browser.
 
 ## Empfänger und Auftragsverarbeiter
 
@@ -93,7 +94,7 @@ Hinweise:
 
 ## Sicherheit
 
-- Die SQL-Migration aktiviert Row-Level-Security auf `profiles`, `squads` und `locations`. `profiles`-Zeilen sind direkt nur für das eigene Konto lesbar (auch Realtime liefert Profiländerungen nur an den Besitzer); Mitglieder gemeinsamer Squads erhalten die öffentlichen Profilfelder über die RPC `get_squad_members()` ohne E-Mail und ohne `active_squad_ids`. Fremde Profile, Squads und Standorte sind ohne gemeinsame Squad-ID nicht lesbar; Details und Testfälle: `shared/supabase/migrations/0001_init.sql`, `shared/supabase/tests/run-tests.mjs` (84 Fälle).
+- Die SQL-Migration aktiviert Row-Level-Security auf `profiles`, `squads` und `locations`. `profiles`-Zeilen sind direkt nur für das eigene Konto lesbar (auch Realtime liefert Profiländerungen nur an den Besitzer); Mitglieder gemeinsamer Squads erhalten die öffentlichen Profilfelder über die RPC `get_squad_members()` ohne E-Mail und ohne `active_squad_ids`. Fremde Profile, Squads und Standorte sind ohne gemeinsame Squad-ID nicht lesbar; Details und Testfälle: `shared/supabase/migrations/0001_init.sql`, `shared/supabase/migrations/0002_google_and_browser_share.sql` und `shared/supabase/tests/run-tests.mjs` (92 Fälle).
 - Schreibzugriffe auf Squads, Mitgliedschaften und Standorte laufen ausschließlich über `SECURITY DEFINER`-RPCs mit Eingabeprüfung und Transaktionssperren. Clients haben keine direkten `INSERT/UPDATE`-Rechte auf `profiles` (bis auf wenige freigegebene Spalten), `squads` oder `locations`.
 - Der Publishable-/anon-Key ist öffentlich (er steckt in Web-App und Apps) und gewährt nur, was die RLS-Regeln erlauben. Der `service_role`-Key bzw. `sb_secret_...` wird nirgends in Clients oder im Repository verwendet.
 - Es werden keine Standortkoordinaten in Logs, Analytics oder Hinweis-Texten geschrieben. Squad-IDs/Codes sind als Geheimnis zu behandeln und nicht in Crash-Reports oder Deep-Link-Analytics aufzunehmen.

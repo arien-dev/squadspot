@@ -16,6 +16,18 @@ export async function signInWithEmail(email: string, password: string): Promise<
   if (error) throw error;
 }
 
+/** Starts the Google OAuth flow through Supabase and returns to this page. */
+export async function signInWithGoogle(): Promise<void> {
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo: `${window.location.origin}${window.location.pathname}`,
+      queryParams: { prompt: 'select_account' },
+    },
+  });
+  if (error) throw error;
+}
+
 export async function registerWithEmail(
   displayName: string,
   email: string,
@@ -23,10 +35,10 @@ export async function registerWithEmail(
 ): Promise<void> {
   const name = displayName.trim();
   if (name.length < 2 || name.length > 60) {
-    throw new UserFacingError('Der Anzeigename muss zwischen 2 und 60 Zeichen lang sein.');
+    throw new UserFacingError('err.nameLength');
   }
   if (password.length < 8) {
-    throw new UserFacingError('Das Passwort braucht mindestens 8 Zeichen.');
+    throw new UserFacingError('err.passwordLength');
   }
 
   // The database trigger creates the profile row from options.data.display_name.
@@ -40,12 +52,10 @@ export async function registerWithEmail(
   // Supabase returns an obfuscated user without identities when the address
   // is already registered.
   if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-    throw new UserFacingError('Diese E-Mail-Adresse wird bereits verwendet.');
+    throw new UserFacingError('err.emailUsed');
   }
   if (!data.session) {
-    throw new UserFacingError(
-      'Konto erstellt. Bestätige die E-Mail-Adresse oder deaktiviere die E-Mail-Bestätigung in Supabase.',
-    );
+    throw new UserFacingError('err.confirmEmail');
   }
 }
 
@@ -63,10 +73,30 @@ export async function requestPasswordReset(email: string): Promise<void> {
 
 export async function updatePassword(password: string): Promise<void> {
   if (password.length < 8) {
-    throw new UserFacingError('Das Passwort braucht mindestens 8 Zeichen.');
+    throw new UserFacingError('err.passwordLength');
   }
   const { error } = await supabase.auth.updateUser({ password });
   if (error) throw error;
+}
+
+export async function updateDisplayName(uid: string, displayName: string): Promise<void> {
+  const name = displayName.trim();
+  if (name.length < 2 || name.length > 60) {
+    throw new UserFacingError('err.nameLength');
+  }
+  const { error } = await supabase.from('profiles').update({ display_name: name }).eq('id', uid);
+  if (error) throw error;
+}
+
+export async function deleteOwnAccount(): Promise<void> {
+  const { error } = await supabase.rpc('delete_my_account');
+  if (error) throw error;
+  // The auth user is gone; clear the local session as a best effort.
+  try {
+    await supabase.auth.signOut({ scope: 'local' });
+  } catch {
+    // Ignore: the session is invalid after deletion anyway.
+  }
 }
 
 export async function signOutUser(): Promise<void> {

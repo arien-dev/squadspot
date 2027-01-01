@@ -3,12 +3,19 @@ import { BrandMark } from './components/BrandMark';
 import { ConfigMissing } from './components/ConfigMissing';
 import { Dashboard } from './components/Dashboard';
 import { Spinner } from './components/Feedback';
+import { LegalPage } from './components/LegalPage';
 import { ResetPasswordView } from './components/ResetPasswordView';
 import { useAuthUser } from './hooks/useAuthUser';
 import { usePasswordRecovery } from './hooks/usePasswordRecovery';
 import { isSupabaseConfigured } from './lib/config';
+import { useI18n } from './lib/i18n';
+import { useRouter } from './lib/router';
 
 export default function App() {
+  const { path } = useRouter();
+
+  if (path === '/impressum') return <LegalPage kind="imprint" />;
+  if (path === '/datenschutz') return <LegalPage kind="privacy" />;
   if (!isSupabaseConfigured) return <ConfigMissing />;
   return <AuthGate />;
 }
@@ -16,6 +23,7 @@ export default function App() {
 function AuthGate() {
   const user = useAuthUser();
   const recovery = usePasswordRecovery();
+  const { t } = useI18n();
 
   if (recovery.recovering) return <ResetPasswordView onDone={recovery.dismiss} />;
 
@@ -24,7 +32,7 @@ function AuthGate() {
       <main className="splash-page">
         <BrandMark />
         <Spinner />
-        <span className="sr-only">Anmeldung wird geladen</span>
+        <span className="sr-only">{t('auth.loading')}</span>
       </main>
     );
   }

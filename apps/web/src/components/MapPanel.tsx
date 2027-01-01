@@ -2,6 +2,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { useEffect, useRef } from 'react';
 import type { MemberSnapshot } from '../lib/domain';
+import { useI18n } from '../lib/i18n';
 
 interface MapPanelProps {
   hasSquad: boolean;
@@ -64,6 +65,7 @@ export function MapPanel({
   selectedUid,
   onSelectMember,
 }: MapPanelProps) {
+  const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markersRef = useRef<Map<string, L.Marker>>(new Map());
@@ -90,7 +92,7 @@ export function MapPanel({
       subdomains: 'abc',
       maxZoom: 19,
       attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>-Mitwirkende',
+        '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>',
     }).addTo(map);
     L.control.zoom({ position: 'topright' }).addTo(map);
     mapRef.current = map;
@@ -197,9 +199,12 @@ export function MapPanel({
   }, [selectedUid]);
 
   const noPositions = members.every((member) => member.position === null);
+  const onceNames = members
+    .filter((member) => member.position !== null && member.location?.sharedOnce)
+    .map((member) => member.user.displayName);
 
   return (
-    <section className="map-pane" aria-label="Karte">
+    <section className="map-pane" aria-label={t('map.aria')}>
       <div ref={containerRef} className="map-canvas" />
 
       <div className="map-overlay map-overlay-top">
@@ -209,8 +214,8 @@ export function MapPanel({
           </span>
           <span className="map-chip-meta">
             {hasSquad && squadId
-              ? `${memberCount} ${memberCount === 1 ? 'Mitglied' : 'Mitglieder'} · ${liveCount} live`
-              : 'Web-Ansicht'}
+              ? `${memberCount} ${memberCount === 1 ? t('map.member') : t('map.members')} · ${liveCount} ${t('map.live')}`
+              : t('map.webView')}
           </span>
         </div>
       </div>
@@ -218,19 +223,18 @@ export function MapPanel({
       <div className="map-overlay map-overlay-bottom">
         <div className="glass map-note">
           <span className="status-dot status-live" aria-hidden="true" />
-          Standort teilen nur in der App
+          {onceNames.length > 0
+            ? t('map.sharedOnce', { names: onceNames.join(', ') })
+            : t('map.shareOnlyApp')}
         </div>
       </div>
 
       {!hasSquad && (
         <div className="map-empty">
           <div className="glass map-empty-card">
-            <div className="eyebrow">KARTE</div>
-            <h2 className="card-title">Noch kein Squad.</h2>
-            <p className="hint">
-              Erstelle einen Squad oder tritt mit einem Invite-Code bei. Sobald Mitglieder in der
-              SquadSpot-App ihren Standort teilen, siehst du sie hier.
-            </p>
+            <div className="eyebrow">{t('map.noSquadEyebrow')}</div>
+            <h2 className="card-title">{t('map.noSquadTitle')}</h2>
+            <p className="hint">{t('map.noSquadHint')}</p>
           </div>
         </div>
       )}
@@ -238,12 +242,9 @@ export function MapPanel({
       {hasSquad && noPositions && (
         <div className="map-empty">
           <div className="glass map-empty-card">
-            <div className="eyebrow">KARTE</div>
-            <h2 className="card-title">Noch keine Standorte sichtbar.</h2>
-            <p className="hint">
-              Sobald Mitglieder in der SquadSpot-App ihren Standort teilen, erscheinen sie hier.
-              Pausierte Mitglieder werden nicht angezeigt.
-            </p>
+            <div className="eyebrow">{t('map.noSquadEyebrow')}</div>
+            <h2 className="card-title">{t('map.noLocationsTitle')}</h2>
+            <p className="hint">{t('map.noLocationsHint')}</p>
           </div>
         </div>
       )}

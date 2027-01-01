@@ -1,0 +1,131 @@
+name: iOS IPA
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/ios/**"
+      - ".github/workflows/ios-ipa.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    name: Build unsigned IPA
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: apps/ios
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      # Same Supabase injection as ios-ci.yml. Without repository variables the
+      # placeholders stay and the app still compiles.
+      - name: Configure Supabase
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib
+          p = pathlib.Path("SquadSpot/Core/Config/SupabaseConfig.swift")
+          s = p.read_text()
+          url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
+          key = os.environ.get("SUPABASE_ANON_KEY", "").strip()
+          if url:
+              s = s.replace('static let urlString = "https://YOUR-PROJECT.supabase.co"', f'static let urlString = "{url}"')
+          if key:
+              s = s.replace('static let anonKey = "YOUR_SUPABASE_ANON_KEY"', f'static let anonKey = "{key}"')
+          p.write_text(s)
+          print("Supabase config injected:", bool(url), bool(key))
+          PY
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project SquadSpot.xcodeproj \
+            -scheme SquadSpot
+
+      # Builds an archive for a generic iOS device without code signing and
+      # packs Payload/SquadSpot.app into an unsigned IPA. Unsigned IPAs need a
+      # re-sign step (Xcode, AltStore, Sideloadly, …) to install on a device.
+      - name: Archive app without signing
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project SquadSpot.xcodeproj \
+            -scheme SquadSpot \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/SquadSpot.xcarchive \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            archive 2>&1 | tee archive.log
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="build/SquadSpot.xcarchive/Products/Applications/SquadSpot.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "::error title=iOS IPA::SquadSpot.app not found in archive"
+            exit 1
+          fi
+          rm -rf build/ipa
+          mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/
+          (cd build/ipa && zip -r -y ../SquadSpot-unsigned.ipa Payload)
+          ls -lh build/SquadSpot-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: squadspot-ios-ipa-unsigned
+          path: apps/ios/build/SquadSpot-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Report archive errors as annotation
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import os, re
+
+          log_path = "archive.log"
+          if not os.path.exists(log_path):
+              print("::error title=iOS IPA::Build failed before a log was written. Check the job steps above.")
+              raise SystemExit(0)
+
+          lines = open(log_path, errors="replace").read().splitlines()
+          picked = []
+          seen = set()
+          for index, line in enumerate(lines):
+              if re.search(r"(\berror:|\bfatal error:|xcodebuild: error:|The following build commands failed)", line):
+                  chunk = "\n".join(lines[index:min(index + 2, len(lines))]).strip()
+                  if chunk and chunk not in seen:
+                      seen.add(chunk)
+                      picked.append(chunk)
+
+          text = "\n\n".join(picked[:40]) if picked else "\n".join(lines[-80:])
+          text = text[:7000]
+
+          def escape(value: str) -> str:
+              return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+          print("::error title=iOS IPA errors::" + escape(text))
+          PY

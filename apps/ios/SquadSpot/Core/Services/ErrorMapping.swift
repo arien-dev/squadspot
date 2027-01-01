@@ -61,6 +61,8 @@ private enum SupabaseErrorMessages {
         "Dieser Squad ist voll.",
         "Keine Berechtigung für diesen Squad.",
         "Ungültige Standortdaten.",
+        "Teilen ist pausiert. Setze das Teilen zuerst in der App fort.",
+        "Du bist noch in keinem Squad.",
     ]
 
     static func auth(_ error: AuthError) -> String {
@@ -85,6 +87,10 @@ private enum SupabaseErrorMessages {
             return "Die Registrierung ist in Supabase nicht aktiviert."
         case "user_banned":
             return "Dieses Konto wurde gesperrt."
+        case "provider_disabled":
+            return "Google-Anmeldung ist in Supabase nicht aktiviert. Aktiviere sie unter Authentication → Sign In / Providers → Google."
+        case "oauth_flow_failed", "bad_oauth_state", "bad_oauth_callback":
+            return "Google-Anmeldung fehlgeschlagen. Prüfe die Redirect-URL squadspot://login-callback in Supabase."
         case "session_not_found", "session_expired", "refresh_token_not_found",
              "refresh_token_already_used", "no_authorization", "bad_jwt":
             return "Bitte melde dich erneut an."

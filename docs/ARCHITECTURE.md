@@ -17,7 +17,7 @@ SquadSpot ist ein Monorepo mit zwei nativen Clients, einer Web-App und einem gem
 │ Supabase Free (Postgres + Auth + Realtime)                                            │
 │ profiles · squads · locations                                                         │
 │ RPCs: create_squad · join_squad · leave_squad · rename_squad · publish_location ·     │
-│       delete_my_account · get_squad_members                                           │
+│       share_location_once · delete_my_account · get_squad_members                      │
 │ Trigger: auth.users → profiles; RLS-Helfer: shares_squad, can_see_location            │
 └───────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -51,7 +51,8 @@ Konsistenz erzwingen die RPCs (alle Schreibzugriffe auf Mitgliedschaften laufen 
 | `rename_squad(p_squad_id, p_name)` | benennt um (nur Mitglieder) |
 | `get_squad_members()` | liefert eigenes Profil und Profile aller Squad-Mitglieder mit öffentlichen Feldern (`id`, `display_name`, `initials`, `sharing_mode`, `sharing_precision`, `sharing_paused_until`, `created_at`, `updated_at`); niemals `email` oder `active_squad_ids` |
 | `publish_location(...)` | rundet bei „Grob“ auf zwei Nachkommastellen, prüft Wertebereiche, setzt `updated_at`/`expires_at` (24 h) und `squad_ids` serverseitig; gibt `[]` zurück und löscht die eigene Zeile, wenn pausiert, Timer läuft oder kein Squad existiert |
-| `delete_my_account()` | verlässt alle Squads, löscht Standort, Profil und `auth.users`-Zeile; Clients verifizieren vorher das Passwort per erneutem Login |
+| `share_location_once(p_lat, p_lng, p_accuracy_meters)` | einmaliger Standort aus dem Browser; setzt `shared_once = true`, prüft Pause/keinen Squad und Wertebereiche; Fehler: `Teilen ist pausiert. Setze das Teilen zuerst in der App fort.`, `Du bist noch in keinem Squad.` |
+| `delete_my_account()` | verlässt alle Squads, löscht Standort, Profil und `auth.users`-Zeile; die Apps verifizieren vorher das Passwort per erneutem Login, die Web-App bestätigt per Eingabe von `LÖSCHEN`/`DELETE` (auch für Google-Konten) |
 
 Alle RPCs sind `SECURITY DEFINER` mit festem `search_path`, laufen als Funktionsbesitzer und sind nur für `authenticated` ausführbar. Sie sperren das Profil per Advisory-Lock und den Squad per `FOR UPDATE`, damit parallele Beitritte weder das 50er-Limit noch die 30er-Grenze überschreiten.
 
@@ -71,7 +72,7 @@ Pausieren setzt `sharing_mode = 'paused'` (oder `timed` mit `sharing_paused_unti
 
 ### Profile per Trigger
 
-Registrierung läuft über `supabase.auth.signUp` mit `options.data.display_name` (Web) bzw. demselben Metadatenfeld in Android/iOS. Ein Trigger auf `auth.users` legt die Zeile in `profiles` an (Initialen und E-Mail-Fallback inklusive). Clients schreiben bei der Registrierung keine Profile und können kein halbes Konto hinterlassen. `email`, `id`, `created_at` und `active_squad_ids` sind für direkte Client-Updates gesperrt; `initials` und `updated_at` setzt ein Trigger immer serverseitig.
+Registrierung läuft über `supabase.auth.signUp` mit `options.data.display_name` (Web) bzw. demselben Metadatenfeld in Android/iOS. Google-Konten werden über `signInWithOAuth` (Web) bzw. `signInWithOAuth(provider: .google, redirectTo: squadspot://login-callback)` (iOS) angemeldet; der Trigger auf `auth.users` liest dann `full_name`/`name` aus den Google-Metadaten. Der Trigger legt die Zeile in `profiles` an (Initialen und E-Mail-Fallback inklusive). Clients schreiben bei der Registrierung keine Profile und können kein halbes Konto hinterlassen. `email`, `id`, `created_at` und `active_squad_ids` sind für direkte Client-Updates gesperrt; `initials` und `updated_at` setzt ein Trigger immer serverseitig.
 
 ### Realtime als Hinweis, nicht als Quelle
 
@@ -93,7 +94,7 @@ Alle drei Clients abonnieren `postgres_changes` auf `profiles`, `squads` und `lo
 
    Nach 5 Minuten ohne Bewegung fällt der Client in den Stillstandsmodus zurück.
 4. **Aufbereitung:** Beide Clients runden bei `sharingPrecision == "coarse"` bereits lokal auf zwei Nachkommastellen (der Server rundet zusätzlich). `accuracyMeters`, `speedMps`, `heading`, `batteryLevel`, `isCharging` werden mitgeführt.
-5. **Schreiben:** `rpc("publish_location", ...)` upsertet `locations/{uid}`. Der Server setzt `precision`, `sharing_mode`, `squad_ids`, `updated_at = now()` und `expires_at = now() + 24h`. Ein Realtime-Ereignis (plus Reload) aktualisiert die Karte der anderen Mitglieder.
+5. **Schreiben:** `rpc("publish_location", ...)` upsertet `locations/{uid}`. Der Server setzt `precision`, `sharing_mode`, `squad_ids`, `updated_at = now()` und `expires_at = now() + 24h` und setzt `shared_once = false`. Ein Realtime-Ereignis (plus Reload) aktualisiert die Karte der anderen Mitglieder. Die Web-App nutzt stattdessen `rpc("share_location_once", ...)` für einen einzelnen Browser-Standort; dieser setzt `shared_once = true`, und die UI zeigt „Einmalig im Browser geteilt von …“.
 
 ### Standort lesen und darstellen
 
@@ -173,7 +174,7 @@ Payloads enthalten keine Koordinaten und verlassen das Gerät nicht. Android zei
 
 ## Betrieb, Grenzen und Sicherheit
 
-- **SQL-Tests:** `shared/supabase/tests/run-tests.mjs` führt die Migration in PGlite aus und prüft 84 Fälle (Trigger, Grants, RLS, RPCs inklusive `get_squad_members`, Limits, Owner-Übergabe, Kontolöschung, Idempotenz).
+- **SQL-Tests:** `shared/supabase/tests/run-tests.mjs` führt beide Migrationen in PGlite aus und prüft 92 Fälle (Trigger inklusive Google-Namen, Grants, RLS, RPCs inklusive `get_squad_members` und `share_location_once`, Limits, Owner-Übergabe, Kontolöschung, Idempotenz).
 - **Schreiblast:** Ein bewegter Client ruft `publish_location` etwa alle 10–15 Sekunden auf. Das ist ein einzelnes Upsert pro Nutzer; die RLS-Abfragen betreffen nur die eigene Squad-Blase.
 - **Aufräumen:** `expires_at` blendet Standorte nach 24 Stunden sofort aus (RLS). Ein optionaler pg_cron-Job (in der Migration eingerichtet, falls pg_cron verfügbar ist) löscht abgelaufene Zeilen danach.
 - **Free-Tarif:** Supabase pausiert Projekte nach 7 Tagen ohne Datenbankanfrage. `.github/workflows/keepalive.yml` sendet täglich einen leichten `profiles`-Select mit dem Publishable/anon key im `apikey`-Header (RLS liefert 0 Zeilen, HTTP 200). Ein pausiertes Projekt lässt sich im Dashboard kostenlos wiederherstellen. Free-Projekte haben keine Backups. Die Web-App liefert Cloudflare Pages im Free-Tarif ohne Kreditkarte aus (500 Builds pro Monat, unbegrenzte Bandbreite für statische Dateien); GitHub bleibt Repository und CI.

@@ -79,6 +79,22 @@ final class AuthViewModel {
         }
     }
 
+    func signInWithGoogle() async {
+        guard !isLoading else { return }
+        isLoading = true
+        errorMessage = nil
+        infoMessage = nil
+        defer { isLoading = false }
+
+        do {
+            try await authService.signInWithGoogle()
+        } catch is CancellationError {
+            // The user closed the Google sheet; no error banner needed.
+        } catch {
+            errorMessage = error.userMessage
+        }
+    }
+
     func sendPasswordReset() async {
         guard !isLoading else { return }
         let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)

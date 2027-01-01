@@ -53,6 +53,7 @@ function location(overrides: Partial<LocationFix> = {}): LocationFix {
     updatedAt: NOW - 30_000,
     expiresAt: NOW + 24 * 60 * 60 * 1000,
     squadIds: ['ABC123'],
+    sharedOnce: false,
     ...overrides,
   };
 }
@@ -185,6 +186,9 @@ describe('formatting', () => {
     expect(formatRelativeTime(NOW - 2 * 60_000, NOW)).toBe('vor 2 Min.');
     expect(formatRelativeTime(NOW - 2 * 60 * 60_000, NOW)).toBe('vor 2 Std.');
     expect(formatRelativeTime(NOW - 2 * 24 * 60 * 60_000, NOW)).toBe('vor 2 T.');
+    expect(formatRelativeTime(null, NOW, 'en')).toBe('no data');
+    expect(formatRelativeTime(NOW - 30_000, NOW, 'en')).toBe('just now');
+    expect(formatRelativeTime(NOW - 2 * 60_000, NOW, 'en')).toBe('2 min ago');
   });
 
   it('formats distances and battery levels', () => {
@@ -195,6 +199,8 @@ describe('formatting', () => {
     expect(formatBattery(null, false)).toBe('–');
     expect(formatBattery(80, false)).toBe('80 %');
     expect(formatBattery(80, true)).toBe('80 % · lädt');
+    expect(formatDistance(1500, 'en')).toBe('1.5 km');
+    expect(formatBattery(80, true, 'en')).toBe('80 % · charging');
   });
 });
 
@@ -245,6 +251,7 @@ describe('Supabase row mapping', () => {
       expires_at: '2027-01-01T10:00:00Z',
       squad_ids: ['ABC123'],
       sharing_mode: 'timed',
+      shared_once: true,
     });
     expect(fix.batteryLevel).toBe(100);
     expect(fix.isCharging).toBe(true);
@@ -254,6 +261,7 @@ describe('Supabase row mapping', () => {
     expect(fix.speedMps).toBeNull();
     expect(fix.sharingMode).toBe('timed');
     expect(fix.squadIds).toEqual(['ABC123']);
+    expect(fix.sharedOnce).toBe(true);
   });
 
   it('falls back on unsafe values and missing timestamps', () => {
@@ -262,6 +270,7 @@ describe('Supabase row mapping', () => {
     expect(fix.batteryLevel).toBe(0);
     expect(fix.updatedAt).toBe(0);
     expect(fix.expiresAt).toBe(0);
+    expect(fix.sharedOnce).toBe(false);
 
     const profile = mapUser('u9', {});
     expect(profile.uid).toBe('u9');

@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Foundation
 import Supabase
 
@@ -65,6 +66,23 @@ final class AuthService {
         guard response.session != nil else {
             throw AppError.invalidData("Konto erstellt. Bestätige die E-Mail-Adresse oder deaktiviere die E-Mail-Bestätigung in Supabase.")
         }
+    }
+
+    // MARK: - Google OAuth
+
+    /// Signs in (or signs up) with Google through Supabase Auth. Supabase
+    /// presents the provider page in an ASWebAuthenticationSession and returns
+    /// to the custom scheme registered in Info.plist.
+    func signInWithGoogle() async throws {
+        try requireConfiguration()
+        try await client.auth.signInWithOAuth(
+            provider: .google,
+            redirectTo: GoogleSignInRedirect.url,
+            scopes: "email profile",
+            configure: { session in
+                session.prefersEphemeralWebBrowserSession = false
+            }
+        )
     }
 
     func sendPasswordReset(email: String) async throws {

@@ -25,8 +25,10 @@ PGlite in [`tests/run-tests.mjs`](tests/run-tests.mjs).
 | `created_at`, `updated_at` | timestamptz | Server time. |
 
 A profile row is created automatically by an `auth.users` trigger on sign-up.
-The display name comes from `signUp(..., options.data.display_name)`; the email
-local part is the fallback. Clients never insert or delete profiles directly.
+The display name comes from `signUp(..., options.data.display_name)`; for
+Google OAuth users `0002_google_and_browser_share.sql` also accepts
+`raw_user_meta_data.full_name` and `raw_user_meta_data.name` before falling
+back to the email local part. Clients never insert or delete profiles directly.
 A profile row is readable only by its owner (`id = auth.uid()`), and Realtime
 sends `profiles` changes only to the owner. Squad-mates read the public fields
 (`id`, `display_name`, `initials`, `sharing_mode`, `sharing_precision`,
@@ -62,8 +64,10 @@ the RPCs below.
 | `updated_at` | timestamptz | Server time of the write. |
 | `expires_at` | timestamptz | Server time + 24 hours. |
 | `squad_ids` | text[] | Copied from `profiles.active_squad_ids` by the server. |
+| `shared_once` | boolean | `true` when the row was published once from the web browser (`share_location_once`). `publish_location` resets it to `false`. |
 
-Writes go through `publish_location` (upsert) and `delete` (own row only).
+Writes go through `publish_location` (upsert), `share_location_once` (single
+browser fix, sets `shared_once = true`) and `delete` (own row only).
 There is no direct insert/update grant. `expires_at` is also cleaned up by an
 optional `pg_cron` job; RLS hides expired rows even without it.
 
@@ -76,7 +80,8 @@ optional `pg_cron` job; RLS hides expired rows even without it.
 | `leave_squad` | `p_squad_id` text | void | Removes membership. Owner transfer goes to the alphabetically first remaining member (by uid text); the last member deletes the squad. Also removes the own location when no squad remains. |
 | `rename_squad` | `p_squad_id` text, `p_name` text | squad row | Any member. Error: `Keine Berechtigung für diesen Squad.` |
 | `publish_location` | `p_lat`, `p_lng`, `p_accuracy_meters`, `p_speed_mps`, `p_heading`, `p_battery_level`, `p_is_charging` | set of location rows | **Returns an array**: one row when published, an empty array when sharing is paused, a timer is running, or the user has no squad (the old row is deleted in that case). Error: `Ungültige Standortdaten.` |
-| `delete_my_account` | none | void | Removes all memberships (with owner transfer), location, profile and auth user. The client verifies the password first with `signInWithPassword` (re-authentication). |
+| `share_location_once` | `p_lat` double precision, `p_lng` double precision, `p_accuracy_meters` double precision default 0 | location row | One-time browser share. Sets `shared_once = true`, `speed_mps`/`heading` null, `battery_level` 0. Errors: `Teilen ist pausiert. Setze das Teilen zuerst in der App fort.`, `Du bist noch in keinem Squad.`, `Ungültige Standortdaten.` |
+| `delete_my_account` | none | void | Removes all memberships (with owner transfer), location, profile and auth user. Native apps verify the password first with `signInWithPassword` (re-authentication); the web app confirms with a typed `LÖSCHEN`/`DELETE` so Google accounts without a password can delete too. |
 | `get_squad_members` | none | rows of public profile fields | Caller plus everyone who shares at least one squad. Columns: `id`, `display_name`, `initials`, `sharing_mode`, `sharing_precision`, `sharing_paused_until`, `created_at`, `updated_at` — never `email` or `active_squad_ids`. |
 
 All RPCs require a signed-in user; calling them anonymously is denied by

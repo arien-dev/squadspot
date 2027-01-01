@@ -9,7 +9,10 @@
 import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 
-const migration = readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8');
+const migrations = ['0001_init.sql', '0002_google_and_browser_share.sql'].map((name) =>
+  readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'),
+);
+const migration = migrations.join('\n');
 
 let passed = 0;
 const failures = [];
@@ -72,6 +75,8 @@ const U = {
   gina: '00000000-0000-4000-8000-000000000007',
   hugo: '00000000-0000-4000-8000-000000000008',
   ida: '00000000-0000-4000-8000-000000000009',
+  google: '00000000-0000-4000-8000-000000000010',
+  googleName: '00000000-0000-4000-8000-000000000011',
 };
 
 async function asUser(uid, fn) {
@@ -143,6 +148,21 @@ const doraProfile = await one('select * from public.profiles where id = $1', [U.
 equal('trigger: email local part fallback', doraProfile.display_name, 'dora');
 equal('trigger: fallback initials', doraProfile.initials, 'DO');
 
+// Google OAuth users carry full_name / name instead of display_name.
+await db.query(
+  `insert into auth.users (id, email, raw_user_meta_data) values ($1, 'gina.google@example.com', $2::jsonb)`,
+  [U.google, JSON.stringify({ full_name: 'Gina Google' })],
+);
+await db.query(
+  `insert into auth.users (id, email, raw_user_meta_data) values ($1, 'nameless.google@example.com', $2::jsonb)`,
+  [U.googleName, JSON.stringify({ name: 'Nur Name' })],
+);
+const googleProfile = await one('select * from public.profiles where id = $1', [U.google]);
+equal('trigger: Google full_name used', googleProfile.display_name, 'Gina Google');
+equal('trigger: Google full_name initials', googleProfile.initials, 'GG');
+const googleNameProfile = await one('select * from public.profiles where id = $1', [U.googleName]);
+equal('trigger: Google name used', googleNameProfile.display_name, 'Nur Name');
+
 equal('compute_initials single word', (await one(`select public.compute_initials('Ben') as v`)).v, 'BE');
 equal('compute_initials two words', (await one(`select public.compute_initials('  anna   maria adler ') as v`)).v, 'AM');
 equal('compute_initials empty', (await one(`select public.compute_initials('') as v`)).v, '?');
@@ -166,11 +186,13 @@ const grants = await one(`
     has_function_privilege('authenticated', 'public.create_squad(text)', 'EXECUTE') as auth_create,
     has_function_privilege('authenticated', 'public.leave_squad_internal(uuid,text)', 'EXECUTE') as auth_internal_leave,
     has_function_privilege('authenticated', 'public.get_squad_members()', 'EXECUTE') as auth_members,
-    has_function_privilege('anon', 'public.get_squad_members()', 'EXECUTE') as anon_members
+    has_function_privilege('anon', 'public.get_squad_members()', 'EXECUTE') as anon_members,
+    has_function_privilege('anon', 'public.share_location_once(double precision,double precision,double precision)', 'EXECUTE') as anon_share_once,
+    has_function_privilege('authenticated', 'public.share_location_once(double precision,double precision,double precision)', 'EXECUTE') as auth_share_once
 `);
 equal('grants: no direct profile/squad/location writes', [grants.profile_insert, grants.squad_insert, grants.squad_update, grants.squad_delete, grants.location_insert, grants.location_update], [false, false, false, false, false, false]);
 equal('grants: protected profile columns', [grants.profile_email_update, grants.profile_squads_update, grants.profile_mode_update], [false, false, true]);
-equal('grants: RPC execute only for signed-in users', [grants.anon_create, grants.anon_publish, grants.auth_create, grants.auth_internal_leave, grants.auth_members, grants.anon_members], [false, false, true, false, true, false]);
+equal('grants: RPC execute only for signed-in users', [grants.anon_create, grants.anon_publish, grants.auth_create, grants.auth_internal_leave, grants.auth_members, grants.anon_members, grants.anon_share_once, grants.auth_share_once], [false, false, true, false, true, false, false, true]);
 
 // ---------------------------------------------------------------------------
 // 3. RLS on profiles before any squad exists
@@ -255,6 +277,14 @@ await asUser(U.anna, () => q(`update public.profiles set sharing_precision = 'pr
 const preciseLocation = await asUser(U.anna, () => one(`select * from public.publish_location(52.52003, 13.40495, 12.5, null, null, 80, false)`));
 equal('publish_location: precise keeps decimals', [preciseLocation.lat, preciseLocation.lng, preciseLocation.precision], [52.52003, 13.40495, 'precise']);
 equal('publish_location: upsert keeps one row', (await one('select count(*)::int as c from public.locations')).c, 1);
+equal('publish_location: regular update clears shared_once', preciseLocation.shared_once, false);
+
+// One-time browser share: publishes a single fix and flags it.
+const onceLocation = await asUser(U.anna, () => one(`select * from public.share_location_once(52.51, 13.41, 5)`));
+equal('share_location_once: sets shared_once', [onceLocation.uid, onceLocation.shared_once, onceLocation.lat], [U.anna, true, 52.51]);
+equal('share_location_once: visible to squad member', (await asUser(U.ben, () => one('select shared_once from public.locations where uid = $1', [U.anna]))).shared_once, true);
+const afterOnce = await asUser(U.anna, () => one(`select * from public.publish_location(52.52003, 13.40495, 12.5, null, null, 80, false)`));
+equal('publish_location: resets shared_once after browser share', afterOnce.shared_once, false);
 
 await expectError('publish_location: invalid latitude rejected', () => asUser(U.anna, () => q(`select * from public.publish_location(999, 13, 10, null, null, 50, false)`)), 'Ungültige Standortdaten');
 await expectError('direct location insert denied', () => asUser(U.anna, () => q(`insert into public.locations (uid, lat, lng, precision, sharing_mode) values ($1, 1, 1, 'precise', 'live')`, [U.anna])), 'permission denied');
@@ -268,6 +298,7 @@ equal('locations: hidden while paused', (await asUser(U.ben, () => q('select uid
 const pausedPublish = await asUser(U.anna, () => q(`select * from public.publish_location(52.5, 13.4, 10, null, null, 50, false)`));
 equal('publish_location: paused returns no row', pausedPublish.length, 0);
 equal('publish_location: paused removes the own row', (await one('select count(*)::int as c from public.locations where uid = $1', [U.anna])).c, 0);
+await expectError('share_location_once: paused rejected', () => asUser(U.anna, () => q(`select * from public.share_location_once(52.5, 13.4, 10)`)), 'Teilen ist pausiert');
 
 await asUser(U.anna, () => q(`update public.profiles set sharing_mode = 'timed', sharing_paused_until = now() - interval '1 minute' where id = $1`, [U.anna]));
 const liveAgain = await asUser(U.anna, () => one(`select * from public.publish_location(52.5, 13.4, 10, null, null, 50, false)`));
