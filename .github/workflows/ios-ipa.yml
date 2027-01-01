@@ -36,7 +36,9 @@ jobs:
           EVENT_TAG: ${{ github.event.release.tag_name }}
         run: |
           TAG="$EVENT_TAG"
-          if [ -z "$TAG" ]; then
+          # Normal app pushes only build the unsigned artifact; they must not
+          # overwrite a released IPA with unreleased code.
+          if [ -z "$TAG" ] && [ "${{ github.event_name }}" != "push" ]; then
             TAG="$(gh release view --json tagName -q .tagName 2>/dev/null || true)"
           fi
           if [ -n "$TAG" ]; then
@@ -49,7 +51,7 @@ jobs:
             echo "has_tag=false" >> "$GITHUB_OUTPUT"
             echo "tag=" >> "$GITHUB_OUTPUT"
             echo "safe_tag=unsigned" >> "$GITHUB_OUTPUT"
-            echo "No release found; IPA is built as artifact only."
+            echo "No release tag; IPA is built as artifact only."
           fi
 
       - name: Show Xcode version
@@ -135,8 +137,10 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # Only releases and manual runs attach to a release. Pushes from
+      # apps/ios/** build the unsigned artifact without touching released assets.
       - name: Attach IPA to GitHub release
-        if: github.event_name == 'release' || steps.release.outputs.has_tag == 'true'
+        if: github.event_name != 'push' && steps.release.outputs.has_tag == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release.outputs.tag }}
